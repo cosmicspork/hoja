@@ -79,3 +79,7 @@ hint = "read"
 [ui]
 entry = "ui/index.html"
 title = "hoja"
+# Tracon's navigation shows this with <img>, so it cannot follow the theme:
+# a mid-grey line glyph that reads on both. The favicon (hoja.svg) is the
+# page's own.
+icon = "ui/plugin-icon.svg"

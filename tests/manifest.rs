@@ -43,9 +43,14 @@ fn the_manifest_matches_the_crate_and_the_contract() {
     let ui = manifest["ui"].as_table().unwrap();
     let mut ui_keys: Vec<&str> = ui.keys().map(String::as_str).collect();
     ui_keys.sort();
-    assert_eq!(ui_keys, ["entry", "title"]);
+    assert_eq!(ui_keys, ["entry", "icon", "title"]);
     assert_eq!(ui["entry"].as_str(), Some("ui/index.html"));
     assert_eq!(ui["title"].as_str(), Some("hoja"));
+    // The archive ships spa/dist as ui/, and Vite copies spa/public into
+    // dist as is, so the navigation icon is spa/public's file of that name.
+    assert_eq!(ui["icon"].as_str(), Some("ui/plugin-icon.svg"));
+    let icon = concat!(env!("CARGO_MANIFEST_DIR"), "/spa/public/plugin-icon.svg");
+    assert!(std::path::Path::new(icon).is_file(), "{icon}");
 }
 
 /// The node stops a start whose `tools/list` disagrees with the manifest, so
