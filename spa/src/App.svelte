@@ -13,6 +13,8 @@
   let route = $state<Route>(parseRoute(location.hash));
   let loadError = $state('');
   let documentType = $state<string | null>(null);
+  // Counts this page's polls, so a view can follow each one.
+  let polls = $state(0);
 
   const accepted = $derived((app?.types ?? []).filter(t => t.config));
   const pendingTypes = $derived([...(app?.types ?? []), ...(app?.templates ?? [])].filter(t => t.state === 'new' || t.state === 'changed').length);
@@ -20,6 +22,7 @@
   async function refresh() {
     try {
       app = await api.state();
+      polls += 1;
       loadError = '';
     } catch (e) { loadError = message(e, 'Could not reach hoja.'); }
   }
@@ -73,10 +76,12 @@
   </nav>
 
   <main class="content">
+    <!-- A failed poll keeps the page under its error, so work in progress survives it. -->
     {#if loadError}
       <Banner tone="crit" role="alert">{loadError}</Banner>
-    {:else if !app}
-      <Empty loading>Loading…</Empty>
+    {/if}
+    {#if !app}
+      {#if !loadError}<Empty loading>Loading…</Empty>{/if}
     {:else if route.view === 'documents'}
       <DocumentsView types={app.types} onchange={refresh} />
     {:else if route.view === 'document'}
@@ -94,7 +99,7 @@
         <p class="empty">That record kind isn't in an accepted type.</p>
       {/if}
     {:else if route.view === 'approvals'}
-      <ApprovalsView types={app.types} onchange={refresh} />
+      <ApprovalsView types={app.types} onchange={refresh} pending={app.pending_approvals} polled={polls} />
     {:else if route.view === 'types'}
       <TypesView types={app.types} typesError={app.types_error} templates={app.templates} templatesError={app.templates_error} onchange={refresh} />
     {/if}
