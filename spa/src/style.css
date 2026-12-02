@@ -51,7 +51,9 @@ code { color: var(--ink2); }
 .workspace span { color: var(--dim); font: 400 11.5px var(--mono); word-break: break-all; }
 
 /* The page owns the frame Tracon puts it in: its own padding, no margin. */
-.content { margin-left: 220px; padding: 24px 24px 56px; max-width: 1500px; }
+/* The end clears Tracon's navigation mark on a phone: .page-end's inset on
+   top of the page's own padding (0px outside Tracon). */
+.content { margin-left: 220px; padding: 24px 24px calc(56px + var(--tracon-inset-bottom, 0px)); max-width: 1500px; }
 .content .banner { margin: 0 0 12px; }
 .page-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; margin-bottom: 6px; }
 .eyebrow { margin: 0 0 4px; color: var(--dim); font-size: 12.5px; }
@@ -59,7 +61,9 @@ code { color: var(--ink2); }
 .actions { display: flex; gap: 8px 14px; align-items: center; flex-wrap: wrap; }
 .status-line { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
 
-.card { background: var(--s1); border-radius: 4px; padding: 16px 18px; }
+/* Without specificity, so a card's tone (@tracon/ui's .tone-*) sets its ground. */
+:where(.card) { background: var(--s1); }
+.card { border-radius: 4px; padding: 16px 18px; }
 .card + .card, .card + section, section + .card { margin-top: 12px; }
 .form > h2 { margin-bottom: 12px; }
 .form-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
@@ -139,10 +143,8 @@ details { margin-top: 10px; }
 summary { cursor: pointer; color: var(--acc); }
 .available { max-height: 260px; overflow-y: auto; margin-top: 6px; }
 
-/* A card waits on you: an amber bar and wash. A stale one can't be
-   accepted, so it drops to the quiet treatment. */
-.approval { background: linear-gradient(90deg, var(--wash-wait), var(--s1) 42%); box-shadow: inset 3px 0 0 var(--wait); }
-.approval.stale { background: linear-gradient(90deg, var(--wash-dim), var(--s1) 42%); box-shadow: inset 3px 0 0 var(--dim); }
+/* A card waits on you: tone-wait, an amber bar and wash. A stale one can't
+   be accepted, so it drops to the quiet treatment, tone-dim. */
 .approval h2 { font-weight: 500; }
 .approval .banner { margin-bottom: 10px; }
 .note { font-style: italic; margin: 0 0 10px; color: var(--ink2); }
@@ -174,7 +176,7 @@ pre.lines .skip { display: block; color: var(--dim); font-style: italic; padding
 @media (max-width: 760px) {
   .sidebar { position: static; width: auto; }
   .nav.settings { margin-top: 8px; }
-  .content { margin-left: 0; padding: 16px 16px 40px; }
+  .content { margin-left: 0; padding: 16px 16px calc(40px + var(--tracon-inset-bottom, 0px)); }
   .split { grid-template-columns: 1fr; }
   .list-pane { position: static; }
   .compare { grid-template-columns: 1fr; }
@@ -193,7 +195,6 @@ pre.lines .skip { display: block; color: var(--dim); font-style: italic; padding
 .diff { white-space: pre-wrap; line-height: 1.6; }
 .diff .add { background: color-mix(in srgb, var(--ok) 25%, transparent); }
 .diff .remove { background: color-mix(in srgb, var(--crit) 20%, transparent); text-decoration: line-through; }
-.reviewed-diff { background: linear-gradient(90deg, var(--wash-wait), var(--s1) 42%); box-shadow: inset 3px 0 0 var(--wait); }
 .reviewed-diff dl { margin: 8px 0 0; display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; }
 .reviewed-diff dt { font-weight: 500; font-size: 13px; }
 .reviewed-diff dd { margin: 0; }
