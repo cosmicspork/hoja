@@ -187,7 +187,7 @@
   {@const fields = fieldConfigs(approval)}
   {@const c = config(approval)}
   {@const elsewhere = gone.has(approval.id)}
-  <article class="card approval" class:stale={approval.stale}>
+  <article class="card approval {approval.stale ? 'tone-dim' : 'tone-wait'}">
     <div class="form-head">
       <h2><span class="badge author agent">{approval.agent}</span> {actionText[approval.action]} {targetLabel(approval)}</h2>
       <span class="muted">{titleOf(approval.type, c ?? undefined)} · {when(approval.created_at)}</span>

@@ -154,7 +154,7 @@
 
   <section class="detail-pane">
     {#if sinceReview && sinceReview.changes.length}
-      <section class="card reviewed-diff">
+      <section class="card reviewed-diff tone-wait">
         <h3>Changed since you reviewed it (v{sinceReview.version})</h3>
         <dl>
           {#each sinceReview.changes as change (change.name)}
