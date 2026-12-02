@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.7.0](https://github.com/cosmicspork/hoja/compare/v0.6.0...v0.7.0) (2026-12-02)
+
+
+### Features
+
+* **spa:** make room for Tracon's navigation mark and use the shared row tones ([#30](https://github.com/cosmicspork/hoja/issues/30)) ([0a8e0f7](https://github.com/cosmicspork/hoja/commit/0a8e0f744436fd99f16bc2e0cdb8d2b9e7629416))
+
+
+### Bug Fixes
+
+* ship the fonts' licence texts with the built page ([#23](https://github.com/cosmicspork/hoja/issues/23)) ([9d82a2b](https://github.com/cosmicspork/hoja/commit/9d82a2bd5dbba0895dbe1cc1dc9fef7f82853220))
+* **spa:** keep the approvals list current while it is open ([#29](https://github.com/cosmicspork/hoja/issues/29)) ([2b63dcd](https://github.com/cosmicspork/hoja/commit/2b63dcdd970726f5abdf6900f613b2e1c33151d1))
+
 ## [0.6.0](https://github.com/cosmicspork/hoja/compare/v0.5.1...v0.6.0) (2026-11-29)
 
 
