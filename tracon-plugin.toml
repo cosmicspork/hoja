@@ -28,53 +28,184 @@ contract = 1
 exec = ["bin/hoja", "serve"]
 node_methods = ["approval/request", "approval/status", "approval/withdraw"]
 
+# Each [[tool]] declares the description and input_schema `serve` lists
+# (tests/declared_tools.rs holds them to it), so the node offers the tools
+# without starting the plugin and starts it on the first call. Nodes before
+# Tracon 0.69 refuse both keys.
 [[tool]]
 name = "types"
 hint = "read"
+description = "List the accepted document types: their record kinds, fields, which fields only the person may write, sections and lints. Read this before writing records or documents."
+
+[tool.input_schema]
+type = "object"
+description = "No input."
+additionalProperties = false
+properties = {}
 
 [[tool]]
 name = "records"
 hint = "read"
+description = "List records, optionally of one type and kind."
+
+[tool.input_schema]
+type = "object"
+additionalProperties = false
+
+[tool.input_schema.properties]
+type = { description = "Only records of this document type.", type = ["string", "null"] }
+kind = { description = "Only records of this kind.", type = ["string", "null"] }
 
 [[tool]]
 name = "record_show"
 hint = "read"
+description = "Read a record and its revisions: who changed what, and when. Its version is what record_edit needs."
+
+[tool.input_schema]
+type = "object"
+required = ["id"]
+description = "No input."
+additionalProperties = false
+
+[tool.input_schema.properties]
+id = { type = "string", description = "The id in the path." }
 
 [[tool]]
 name = "record_create"
 hint = "write"
+description = "Create a record. Where the type lets agents write directly it is created at once (state applied); otherwise it becomes a card the person accepts or rejects (state awaiting_person, with an approval_id for card_status). A kind with a proposal_source takes new records only as cards that fill that field with where the facts come from."
+
+[tool.input_schema]
+type = "object"
+required = ["type", "kind"]
+additionalProperties = false
+
+[tool.input_schema.properties]
+type = { description = "The accepted document type the record belongs to.", type = "string" }
+kind = { description = "The record kind, one the type declares.", type = "string" }
+fields = { description = "Field values by name, as the kind declares them.", type = "object", additionalProperties = true, default = {} }
+note = { description = "Why, shown to the person on any card this opens.", type = "string", default = "", x-tracon-format = "markdown" }
 
 [[tool]]
 name = "record_edit"
 hint = "write"
+description = "Change fields of a record you read at `version`. Applied at once where the type allows it; otherwise a card for the person, which goes stale if the record moves before they decide. Fields only the person may write are refused."
+
+[tool.input_schema]
+type = "object"
+required = ["id", "version", "fields"]
+additionalProperties = false
+
+[tool.input_schema.properties]
+id = { type = "string", description = "The id in the path." }
+version = { description = "The version you read. A change against an older one is refused, and a\ncard opened against it goes stale if the record moves.", type = "integer", format = "int64" }
+fields = { description = "A patch: only the named fields change; null clears one.", type = "object", additionalProperties = true }
+note = { description = "Why, shown to the person on any card this opens.", type = "string", default = "", x-tracon-format = "markdown" }
 
 [[tool]]
 name = "documents"
 hint = "read"
+description = "List documents, optionally of one type."
+
+[tool.input_schema]
+type = "object"
+additionalProperties = false
+
+[tool.input_schema.properties]
+type = { description = "Only documents of this type.", type = ["string", "null"] }
 
 [[tool]]
 name = "document_show"
 hint = "read"
+description = "Read a document as it resolves: its fields and selected records, the content hash, lint findings (and whether any block approval) and the exports its type offers."
+
+[tool.input_schema]
+type = "object"
+required = ["id"]
+description = "No input."
+additionalProperties = false
+
+[tool.input_schema.properties]
+id = { type = "string", description = "The id in the path." }
 
 [[tool]]
 name = "document_create"
 hint = "write"
+description = "Create a document. Applied at once or held as a card for the person, as the type says."
+
+[tool.input_schema]
+type = "object"
+required = ["type", "title"]
+additionalProperties = false
+
+[tool.input_schema.properties]
+type = { description = "The accepted document type.", type = "string" }
+title = { type = "string" }
+fields = { description = "Document field values by name, as the type declares them.", type = "object", additionalProperties = true, default = {} }
+note = { description = "Why, shown to the person on any card this opens.", type = "string", default = "", x-tracon-format = "markdown" }
 
 [[tool]]
 name = "document_edit"
 hint = "write"
+description = "Change a document's title or fields, against the `version` you read. Applied at once or held as a card for the person, as the type says."
+
+[tool.input_schema]
+type = "object"
+required = ["id", "version"]
+additionalProperties = false
+
+[tool.input_schema.properties]
+id = { type = "string", description = "The id in the path." }
+version = { description = "The version you read. A change against an older one is refused, and a\ncard opened against it goes stale if the document moves.", type = "integer", format = "int64" }
+title = { description = "A new title; omit to keep it.", type = ["string", "null"] }
+fields = { description = "A patch: only the named fields change; null clears one.", type = "object", additionalProperties = true, default = {} }
+note = { description = "Why, shown to the person on any card this opens.", type = "string", default = "", x-tracon-format = "markdown" }
 
 [[tool]]
 name = "document_select"
 hint = "write"
+description = "Set a section's records, in order, against the document `version` you read. Records left out are omitted."
+
+[tool.input_schema]
+type = "object"
+required = ["id", "section", "version", "record_ids"]
+additionalProperties = false
+
+[tool.input_schema.properties]
+id = { type = "string", description = "The id in the path." }
+section = { type = "string", description = "The section in the path." }
+version = { description = "The document version you read.", type = "integer", format = "int64" }
+record_ids = { description = "The section's records, in order. Records left out are omitted; an\nempty list clears the section.", type = "array", items = { type = "string" } }
+note = { description = "Why, shown to the person on any card this opens.", type = "string", default = "", x-tracon-format = "markdown" }
 
 [[tool]]
 name = "document_build"
 hint = "write"
+description = "Render a document into the workspace's out/ directory and return the path. A draft is named as a draft; only the person approves."
+
+[tool.input_schema]
+type = "object"
+required = ["id", "format"]
+"$defs" = { Format = { type = "string", enum = ["pdf", "md", "html"] } }
+additionalProperties = false
+
+[tool.input_schema.properties]
+id = { type = "string", description = "The id in the path." }
+format = { description = "The export to write, one the type lists in `exports`.", "$ref" = "#/$defs/Format" }
 
 [[tool]]
 name = "card_status"
 hint = "read"
+description = "Wait up to `wait` seconds (at most 45) for the person to decide a card. still_waiting means call again with the same id; accepted, rejected and changes_requested carry the person's reason, and stale means the target moved since you read it."
+
+[tool.input_schema]
+type = "object"
+required = ["approval_id"]
+additionalProperties = false
+
+[tool.input_schema.properties]
+approval_id = { type = "string", description = "The approval id in the path." }
+wait = { description = "Seconds to wait for the person's decision, at most 45; 0 answers at\nonce. Over HTTP this is the `wait` query parameter.", type = ["integer", "null"], format = "uint64", minimum = 0 }
 
 [ui]
 entry = "ui/index.html"

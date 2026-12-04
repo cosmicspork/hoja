@@ -12,7 +12,7 @@
 
 use axum::http::{Method, StatusCode};
 use axum::response::Response;
-use schemars::{JsonSchema, schema_for};
+use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
@@ -58,7 +58,19 @@ pub struct Op {
 }
 
 fn schema<T: JsonSchema>() -> Value {
-    serde_json::to_value(schema_for!(T)).unwrap_or_else(|_| json!({}))
+    let generator = schemars::generate::SchemaSettings::default()
+        .with_transform(schemars::transform::RecursiveTransform(drop_null_default))
+        .into_generator();
+    serde_json::to_value(generator.into_root_schema_for::<T>()).unwrap_or_else(|_| json!({}))
+}
+
+/// Drops a `default` of null, which schemars writes for an optional field:
+/// it tells a caller nothing, and `tracon-plugin.toml` declares each schema
+/// in TOML, which has no null.
+fn drop_null_default(schema: &mut schemars::Schema) {
+    if schema.get("default").is_some_and(Value::is_null) {
+        schema.remove("default");
+    }
 }
 
 macro_rules! op {
