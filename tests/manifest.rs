@@ -68,7 +68,11 @@ fn the_manifest_tools_are_the_ones_serve_lists() {
             let t = t.as_table().unwrap();
             let mut keys: Vec<&str> = t.keys().map(String::as_str).collect();
             keys.sort();
-            assert_eq!(keys, ["hint", "name"], "{t:?}");
+            assert_eq!(
+                keys,
+                ["description", "hint", "input_schema", "name"],
+                "{t:?}"
+            );
             (
                 t["name"].as_str().unwrap().to_string(),
                 t["hint"].as_str().unwrap().to_string(),
