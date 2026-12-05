@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.8.0](https://github.com/cosmicspork/hoja/compare/v0.7.0...v0.8.0) (2026-12-05)
+
+
+### Features
+
+* declare each tool's description and input schema in the manifest ([#31](https://github.com/cosmicspork/hoja/issues/31)) ([eac926e](https://github.com/cosmicspork/hoja/commit/eac926e9cf76bf0102cb932bbff2df25a85f2860))
+* replicated data for Tracon 0.69 (replica, export, read-only serve) ([#33](https://github.com/cosmicspork/hoja/issues/33)) ([7f23435](https://github.com/cosmicspork/hoja/commit/7f2343562913eac7d542167413c34a24c7dcc876))
+
 ## [0.7.0](https://github.com/cosmicspork/hoja/compare/v0.6.0...v0.7.0) (2026-12-02)
 
 
