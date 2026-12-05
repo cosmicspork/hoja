@@ -63,7 +63,12 @@ export interface AppState {
   templates: TemplateStatus[];
   templates_error: string | null;
   pending_approvals: number;
+  /** A read copy of data another Tracon node owns: every write is refused. */
+  read_only?: boolean;
 }
+
+/** Where an agent's call came from when another Tracon node sent it here. */
+export interface Via { node: string; called_at: string }
 
 export type Author = 'person' | 'agent' | 'agent_accepted';
 export interface Attribution { author: Author; agent?: string }
@@ -90,6 +95,7 @@ export interface Revision {
   change: string;
   snapshot: { fields?: Fields; title?: string; reviewed?: boolean };
   created_at: string;
+  via?: Via | null;
 }
 export interface Section { name: string; record_ids: string[] }
 export interface HojaDocument {
@@ -145,6 +151,7 @@ export interface Approval {
   result: unknown;
   created_at: string;
   decided_at: string | null;
+  via?: Via | null;
   stale: boolean;
   current: null | { kind?: string; title?: string; fields?: Fields; sections?: Section[]; version?: number; deleted?: boolean };
 }

@@ -13,9 +13,12 @@ fn the_manifest_matches_the_crate_and_the_contract() {
         keys,
         [
             "contract",
+            "data_schema",
             "exec",
+            "export",
             "name",
             "node_methods",
+            "replica",
             "tool",
             "ui",
             "version"
@@ -40,6 +43,18 @@ fn the_manifest_matches_the_crate_and_the_contract() {
         .map(|m| m.as_str().unwrap())
         .collect();
     assert_eq!(methods, hoja::node_cards::NODE_METHODS);
+    // Replicated data: one owner per channel, read copies elsewhere. The
+    // export command is the binary's own, and the schema it declares is the
+    // one `hoja export` prints, so a migration bumps both.
+    assert_eq!(manifest["replica"].as_str(), Some("snapshot"));
+    assert_eq!(
+        manifest["export"],
+        toml::Value::Array(vec!["bin/hoja".into(), "export".into()])
+    );
+    assert_eq!(
+        manifest["data_schema"].as_integer(),
+        Some(hoja::store::SCHEMA)
+    );
     let ui = manifest["ui"].as_table().unwrap();
     let mut ui_keys: Vec<&str> = ui.keys().map(String::as_str).collect();
     ui_keys.sort();
@@ -60,7 +75,7 @@ fn the_manifest_matches_the_crate_and_the_contract() {
 #[test]
 fn the_manifest_tools_are_the_ones_serve_lists() {
     let manifest: toml::Table = toml::from_str(MANIFEST).unwrap();
-    let declared: Vec<(String, String)> = manifest["tool"]
+    let declared: Vec<(String, String, String)> = manifest["tool"]
         .as_array()
         .unwrap()
         .iter()
@@ -70,24 +85,60 @@ fn the_manifest_tools_are_the_ones_serve_lists() {
             keys.sort();
             assert_eq!(
                 keys,
-                ["description", "hint", "input_schema", "name"],
+                ["description", "hint", "input_schema", "name", "replica"],
                 "{t:?}"
             );
             (
                 t["name"].as_str().unwrap().to_string(),
                 t["hint"].as_str().unwrap().to_string(),
+                t["replica"].as_str().unwrap().to_string(),
             )
         })
         .collect();
-    let listed: Vec<(String, String)> = hoja::ops::tools()
+    let listed: Vec<(String, String, String)> = hoja::ops::tools()
         .iter()
         .map(|t| {
             let read = t["annotations"]["readOnlyHint"] == true;
+            let name = t["name"].as_str().unwrap();
             (
-                t["name"].as_str().unwrap().to_string(),
+                name.to_string(),
                 if read { "read" } else { "write" }.to_string(),
+                hoja::ops::find(name).unwrap().replica.to_string(),
             )
         })
         .collect();
     assert_eq!(declared, listed);
+}
+
+/// Every tool says how a node holding only a read copy answers it, and the
+/// node refuses a write answered from the copy. hoja refuses every write on
+/// a read copy itself (`serve --read-only`), so a write declared "read"
+/// would only ever fail.
+#[test]
+fn every_tool_says_how_a_read_copy_answers_it() {
+    for op in hoja::ops::OPS {
+        assert!(
+            ["read", "queue", "owner"].contains(&op.replica),
+            "{}: {}",
+            op.name,
+            op.replica
+        );
+        if op.writes {
+            assert_ne!(op.replica, "read", "{} writes", op.name);
+        }
+    }
+    let replica = |name: &str| hoja::ops::find(name).unwrap().replica;
+    // The writes the agent acts on at once, and the cards decided on the
+    // owner, go to the owner; a new record may wait for it.
+    assert_eq!(replica("record_create"), "queue");
+    for name in [
+        "record_edit",
+        "document_create",
+        "document_edit",
+        "document_select",
+        "document_build",
+        "card_status",
+    ] {
+        assert_eq!(replica(name), "owner", "{name}");
+    }
 }

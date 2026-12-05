@@ -4,7 +4,7 @@
   import FieldInput from './FieldInput.svelte';
   import { api, message, type Approval, type FieldConfig, type HojaRecord, type TypeStatus, type Value } from './lib/api';
   import { mergeApprovals, pendingShown } from './lib/approvals';
-  import { fromForm, href, recordLabel, titleOf, toForm, valueDiff, when, type DiffPart } from './lib/views';
+  import { fromForm, href, recordLabel, titleOf, toForm, valueDiff, viaText, when, type DiffPart } from './lib/views';
 
   // `pending` is the count the app polls for the sidebar, and `polled`
   // changes on each of its polls: the list reloads when the count differs
@@ -190,7 +190,7 @@
   <article class="card approval {approval.stale ? 'tone-dim' : 'tone-wait'}">
     <div class="form-head">
       <h2><span class="badge author agent">{approval.agent}</span> {actionText[approval.action]} {targetLabel(approval)}</h2>
-      <span class="muted">{titleOf(approval.type, c ?? undefined)} · {when(approval.created_at)}</span>
+      <span class="muted">{titleOf(approval.type, c ?? undefined)} · {when(approval.created_at)}{#if approval.via} · <span title={approval.via.node}>{viaText(approval.via)}</span>{/if}</span>
     </div>
     {#if approval.note}<p class="note">“{approval.note}”</p>{/if}
     {#if elsewhere}<Banner tone="crit">This card was already decided elsewhere, so your edit can't be used. <b>Dismiss it</b><i>Copy anything you want to keep first.</i></Banner>{/if}

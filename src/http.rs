@@ -56,6 +56,37 @@ pub(crate) fn error(status: StatusCode, code: &str, message: &str) -> Response {
     (status, Json(json!({"error": code, "message": message}))).into_response()
 }
 
+/// What a read copy answers a write (`serve --read-only`).
+pub const READ_ONLY_MESSAGE: &str = "This node holds a read copy of hoja's data, which another \
+    Tracon node of the channel owns, so it takes no writes. Writes go to the node that owns \
+    the data: hoja's tools called through Tracon are sent there, and the person's changes are \
+    made in hoja's page on that node.";
+
+/// The answer to a write on a read copy.
+pub fn read_only() -> Response {
+    error(StatusCode::FORBIDDEN, "read_only", READ_ONLY_MESSAGE)
+}
+
+/// The requests that change nothing although they are POSTs: MCP on the
+/// plugin socket, whose tool calls `ops::run` checks one by one, and the
+/// page's previews.
+const READS_BY_POST: &[&str] = &["/", "/api/templates/preview", "/api/markdown"];
+
+/// On a read copy, refuse every request that could write, whichever router
+/// it reaches: the person's API, the agent API on `agent_listen`, or the
+/// page's export into `out/`.
+pub(crate) async fn refuse_writes(
+    State(app): State<App>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let mutation = !matches!(*request.method(), Method::GET | Method::HEAD);
+    if app.store.read_only() && mutation && !READS_BY_POST.contains(&request.uri().path()) {
+        return read_only();
+    }
+    next.run(request).await
+}
+
 fn internal() -> Response {
     error(
         StatusCode::INTERNAL_SERVER_ERROR,
@@ -89,6 +120,11 @@ fn render_error(err: RenderError) -> Response {
             eprintln!("hoja: render: {m}");
             error(StatusCode::INTERNAL_SERVER_ERROR, "render_failed", &m)
         }
+        RenderError::NoTypst(_) => error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "typst_missing",
+            &err.to_string(),
+        ),
         other => error(
             StatusCode::UNPROCESSABLE_ENTITY,
             "render_failed",
@@ -169,7 +205,7 @@ fn agent_actor(headers: &HeaderMap) -> Result<Actor, Response> {
             "Agent requests need an X-Hoja-Agent header: 1 to 64 letters, digits, dots, dashes or underscores.",
         ));
     }
-    Ok(Actor::Agent(name.to_string()))
+    Ok(Actor::agent(name))
 }
 
 fn today() -> String {
@@ -358,6 +394,7 @@ async fn state(State(app): State<App>) -> ApiResult {
         Ok(json!({
             "owner": app.workspace.config.owner,
             "workspace": app.workspace.root,
+            "read_only": app.store.read_only(),
             "types": types,
             "types_error": files_error,
             "templates": templates,
@@ -970,6 +1007,7 @@ pub fn agent_router(app: App) -> Router {
         .into_router()
         .fallback(not_found)
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
+        .layer(middleware::from_fn_with_state(app.clone(), refuse_writes))
         .layer(middleware::from_fn_with_state(app.clone(), guard))
         .with_state(app)
 }

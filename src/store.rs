@@ -11,7 +11,7 @@ use crate::config::{
     FieldType, KindConfig, SectionConfig, TypeConfig, TypeFile, apply_patch, canonical_json,
     sha256_hex,
 };
-use crate::gates::{self, Actor, Author, Op, Route, Write};
+use crate::gates::{self, Actor, Author, Op, Route, Via, Write};
 use crate::lint;
 use crate::model::{
     Action, Approval, Attribution, CreateDocument, CreateRecord, Decide, Decision, Document,
@@ -27,6 +27,8 @@ pub struct Store {
     types: RwLock<HashMap<String, Arc<TypeConfig>>>,
     /// Accepted template files. Only `accept_template` changes this.
     templates: RwLock<TemplateSet>,
+    /// A read copy: see [`Store::open_read_only`].
+    read_only: bool,
 }
 
 #[derive(Debug)]
@@ -79,7 +81,17 @@ ALTER TABLE documents ADD COLUMN approved_content TEXT;
 CREATE TABLE node_cards(card_id TEXT PRIMARY KEY REFERENCES approvals(id), approval_id TEXT NOT NULL UNIQUE, raised_at TEXT NOT NULL);
 ", "
 ALTER TABLE node_cards ADD COLUMN closed_at TEXT;
+", "
+ALTER TABLE revisions ADD COLUMN via_node TEXT;
+ALTER TABLE revisions ADD COLUMN called_at TEXT;
+ALTER TABLE approvals ADD COLUMN via_node TEXT;
+ALTER TABLE approvals ADD COLUMN called_at TEXT;
 "];
+
+/// The schema version this build writes and reads: the database's
+/// `user_version` once every migration has run. `hoja export` prints it as
+/// the data schema, and `tracon-plugin.toml` declares it as `data_schema`.
+pub const SCHEMA: i64 = MIGRATIONS.len() as i64;
 
 /// How a write is attributed in its revision.
 #[derive(Clone, Copy)]
@@ -88,6 +100,7 @@ struct Attrib<'a> {
     agent: Option<&'a str>,
     approval_id: Option<&'a str>,
     edited: bool,
+    via: Option<&'a Via>,
 }
 
 impl<'a> Attrib<'a> {
@@ -98,12 +111,14 @@ impl<'a> Attrib<'a> {
                 agent: None,
                 approval_id: None,
                 edited: false,
+                via: None,
             },
-            Actor::Agent(name) => Self {
+            Actor::Agent(name, via) => Self {
                 author: Author::Agent,
                 agent: Some(name),
                 approval_id: None,
                 edited: false,
+                via: via.as_ref(),
             },
         }
     }
@@ -195,11 +210,92 @@ impl Store {
         migrate(&mut connection)?;
         // SQLite creates sidecars lazily. Restrict existing sidecars whenever the store opens.
         for suffix in ["-wal", "-shm"] {
-            let sidecar = PathBuf::from(format!("{}{}", path.display(), suffix));
+            let sidecar = sidecar(path, suffix);
             if sidecar.exists() {
                 set_mode(&sidecar, 0o600)?;
             }
         }
+        Self::load(connection, false)
+    }
+
+    /// Open a read copy of hoja's data (`serve --read-only`) without writing
+    /// to it or beside it. The file is copied into memory and closed, then
+    /// brought up to this build's schema there, so a copy an older build
+    /// exported still reads. The connection is `query_only`: a write that
+    /// got past the read-only checks above the store still fails here.
+    pub fn open_read_only(path: &Path) -> anyhow::Result<Self> {
+        let source = open_untouched(path)?;
+        let version: i64 = source.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        if version > SCHEMA {
+            return Err(anyhow!(
+                "the read copy's schema version {version} is newer than this build reads ({SCHEMA}); update hoja"
+            ));
+        }
+        let mut connection = Connection::open_in_memory()?;
+        rusqlite::backup::Backup::new(&source, &mut connection)
+            .and_then(|b| b.run_to_completion(1024, std::time::Duration::from_millis(10), None))
+            .context("reading the read copy into memory")?;
+        drop(source);
+        connection.pragma_update(None, "foreign_keys", "ON")?;
+        migrate(&mut connection)?;
+        connection.pragma_update(None, "query_only", "ON")?;
+        Self::load(connection, true)
+    }
+
+    /// Whether this store is a read copy (`open_read_only`), where every
+    /// write is refused.
+    pub fn read_only(&self) -> bool {
+        self.read_only
+    }
+
+    /// Write a consistent copy of the database at `source` to `out` for
+    /// `hoja export`, safe while `serve` has it open, and return its schema
+    /// version. The copy is migrated to this build's schema and left in
+    /// rollback-journal mode with no sidecars, so it opens read-only as one
+    /// file. A workspace that has never been served gets an empty database.
+    pub fn export(source: &Path, out: &Path) -> anyhow::Result<i64> {
+        if source.exists() {
+            // Opened for writing, as `serve` opens it, though VACUUM INTO
+            // writes only its target: a read-only connection to a WAL
+            // database nobody has open would leave behind the -wal and -shm
+            // files it creates, where this one removes them as it closes.
+            // (`query_only` would refuse VACUUM INTO itself.)
+            let connection = Connection::open_with_flags(
+                source,
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE
+                    | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            )
+            .with_context(|| format!("opening {}", source.display()))?;
+            connection.busy_timeout(std::time::Duration::from_secs(30))?;
+            let target = out
+                .to_str()
+                .ok_or_else(|| anyhow!("{} is not UTF-8", out.display()))?;
+            // VACUUM INTO reads one snapshot of the live database, WAL and all.
+            connection
+                .execute("VACUUM INTO ?1", params![target])
+                .context("copying the database")?;
+        }
+        let mut copy = Connection::open(out).context("opening the copy")?;
+        copy.pragma_update(None, "journal_mode", "DELETE")?;
+        migrate(&mut copy)?;
+        let version: i64 = copy.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        let check: String = copy.pragma_query_value(None, "quick_check", |r| r.get(0))?;
+        if check != "ok" {
+            return Err(anyhow!("the copied database fails its check: {check}"));
+        }
+        drop(copy);
+        set_mode(out, 0o600)?;
+        for suffix in ["-wal", "-shm", "-journal"] {
+            let sidecar = sidecar(out, suffix);
+            if sidecar.exists() {
+                return Err(anyhow!("the copy left {} behind", sidecar.display()));
+            }
+        }
+        Ok(version)
+    }
+
+    /// The accepted types and template files, read once at open.
+    fn load(connection: Connection, read_only: bool) -> anyhow::Result<Self> {
         let mut types = HashMap::new();
         {
             let mut statement =
@@ -229,6 +325,7 @@ impl Store {
             connection: Mutex::new(connection),
             types: RwLock::new(types),
             templates: RwLock::new(TemplateSet::new(accepted_templates)),
+            read_only,
         })
     }
 
@@ -1326,12 +1423,13 @@ impl Store {
         edited: bool,
     ) -> Result<Value, StoreError> {
         let config = self.config(&approval.type_name)?;
-        let agent = Actor::Agent(approval.agent.clone());
+        let agent = Actor::Agent(approval.agent.clone(), approval.via.clone());
         let attrib = Attrib {
             author: Author::AgentAccepted,
             agent: Some(&approval.agent),
             approval_id: Some(&approval.id),
             edited,
+            via: approval.via.as_ref(),
         };
         let fields_of = |payload: &Value| -> Map<String, Value> {
             payload
@@ -1457,7 +1555,7 @@ fn revisions_in(
     id: &str,
 ) -> Result<Vec<Revision>, StoreError> {
     let mut statement = connection
-        .prepare("SELECT version, author, agent, approval_id, edited, change, snapshot_json, created_at FROM revisions WHERE target_kind=?1 AND target_id=?2 ORDER BY version DESC")
+        .prepare("SELECT version, author, agent, approval_id, edited, change, snapshot_json, created_at, via_node, called_at FROM revisions WHERE target_kind=?1 AND target_id=?2 ORDER BY version DESC")
         .map_err(internal)?;
     statement
         .query_map(params![target_kind, id], |r| {
@@ -1470,6 +1568,7 @@ fn revisions_in(
                 change: r.get(5)?,
                 snapshot: serde_json::from_str(&r.get::<_, String>(6)?).unwrap_or(Value::Null),
                 created_at: r.get(7)?,
+                via: via_of(r.get(8)?, r.get(9)?),
             })
         })
         .map_err(internal)?
@@ -1482,7 +1581,14 @@ const RECORD_SELECT: &str = "SELECT r.id, r.type, r.kind, r.fields_json, r.revie
  (SELECT author||char(31)||IFNULL(agent,'') FROM revisions v WHERE v.target_kind='record' AND v.target_id=r.id AND v.change IN ('create','update') ORDER BY v.version DESC LIMIT 1)
  FROM records r";
 
-const APPROVAL_SELECT: &str = "SELECT id, action, type, target_id, base_version, payload_json, agent, note, state, reason, edited, result_json, created_at, decided_at FROM approvals";
+const APPROVAL_SELECT: &str = "SELECT id, action, type, target_id, base_version, payload_json, agent, note, state, reason, edited, result_json, created_at, decided_at, via_node, called_at FROM approvals";
+
+fn via_of(node: Option<String>, called_at: Option<String>) -> Option<Via> {
+    Some(Via {
+        node: node?,
+        called_at: called_at?,
+    })
+}
 
 fn parse_author(s: &str) -> Author {
     match s {
@@ -1618,6 +1724,7 @@ fn approval_from_row(row: &Row<'_>) -> rusqlite::Result<Approval> {
             .and_then(|s| serde_json::from_str(&s).ok()),
         created_at: row.get(12)?,
         decided_at: row.get(13)?,
+        via: via_of(row.get(14)?, row.get(15)?),
         stale: false,
         current: Value::Null,
     })
@@ -1797,7 +1904,7 @@ fn write_revision(
 ) -> Result<(), StoreError> {
     connection
         .execute(
-            "INSERT INTO revisions(target_kind, target_id, version, author, agent, approval_id, edited, change, snapshot_json, created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+            "INSERT INTO revisions(target_kind, target_id, version, author, agent, approval_id, edited, change, snapshot_json, created_at, via_node, called_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
             params![
                 target_kind,
                 id,
@@ -1808,7 +1915,9 @@ fn write_revision(
                 attrib.edited,
                 change,
                 snapshot.to_string(),
-                now_utc()
+                now_utc(),
+                attrib.via.map(|v| &v.node),
+                attrib.via.map(|v| &v.called_at),
             ],
         )
         .map_err(internal)?;
@@ -1974,7 +2083,7 @@ fn open_card(
     payload: Value,
     note: &str,
 ) -> Result<String, StoreError> {
-    let Actor::Agent(agent) = actor else {
+    let Actor::Agent(agent, via) = actor else {
         return Err(StoreError::Internal("only agents open cards".into()));
     };
     let key = sha256_hex(
@@ -1996,8 +2105,8 @@ fn open_card(
     let id = Uuid::new_v4().to_string();
     connection
         .execute(
-            "INSERT INTO approvals(id, request_key, action, type, target_id, base_version, payload_json, agent, note, state, created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,'pending',?10)",
-            params![id, key, action.as_str(), type_name, target_id, base_version, payload.to_string(), agent, note.trim(), now_utc()],
+            "INSERT INTO approvals(id, request_key, action, type, target_id, base_version, payload_json, agent, note, state, created_at, via_node, called_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,'pending',?10,?11,?12)",
+            params![id, key, action.as_str(), type_name, target_id, base_version, payload.to_string(), agent, note.trim(), now_utc(), via.as_ref().map(|v| &v.node), via.as_ref().map(|v| &v.called_at)],
         )
         .map_err(internal)?;
     Ok(id)
@@ -2198,6 +2307,56 @@ fn set_mode(path: &Path, mode: u32) -> anyhow::Result<()> {
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))?;
     }
     Ok(())
+}
+
+fn sidecar(path: &Path, suffix: &str) -> PathBuf {
+    PathBuf::from(format!("{}{}", path.display(), suffix))
+}
+
+/// Open `path` read-only in a way that creates nothing beside it. A database
+/// in WAL mode would otherwise need its `-shm` file, and SQLite creates one
+/// when it is missing; with none there, the file is opened as immutable.
+fn open_untouched(path: &Path) -> anyhow::Result<Connection> {
+    if !path.is_file() {
+        return Err(anyhow!("{} is not a hoja database", path.display()));
+    }
+    let mut header = [0u8; 20];
+    let wal = std::fs::File::open(path)
+        .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut header))
+        .is_ok()
+        && header[18] == 2;
+    let immutable = wal && !sidecar(path, "-shm").exists();
+    let mut uri = url_path(path)?;
+    uri.push_str(if immutable {
+        "?mode=ro&immutable=1"
+    } else {
+        "?mode=ro"
+    });
+    let connection = Connection::open_with_flags(
+        &uri,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
+            | rusqlite::OpenFlags::SQLITE_OPEN_URI
+            | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .with_context(|| format!("opening {} read-only", path.display()))?;
+    Ok(connection)
+}
+
+/// `path` as an SQLite `file:` URI, percent-encoding what a URI reserves.
+fn url_path(path: &Path) -> anyhow::Result<String> {
+    let text = path
+        .to_str()
+        .ok_or_else(|| anyhow!("{} is not UTF-8", path.display()))?;
+    let mut uri = String::from("file:");
+    for byte in text.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'/' | b'-' | b'_' | b'.' | b'~' => {
+                uri.push(byte as char)
+            }
+            other => uri.push_str(&format!("%{other:02X}")),
+        }
+    }
+    Ok(uri)
 }
 
 fn migrate(connection: &mut Connection) -> anyhow::Result<()> {

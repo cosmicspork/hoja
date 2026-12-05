@@ -158,6 +158,12 @@ export function authorText(by: { author: string; agent?: string | null } | null 
   return by.agent ?? 'agent';
 }
 
+/** Where a call another Tracon node sent here was made, and when. */
+export function viaText(via: { node: string; called_at: string } | null | undefined): string {
+  if (!via) return '';
+  return `sent from node ${via.node.slice(0, 8)}, called ${when(via.called_at)}`;
+}
+
 export function when(iso: string | null | undefined): string {
   if (!iso) return '';
   const date = new Date(iso);

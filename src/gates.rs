@@ -8,7 +8,28 @@ use crate::config::{FirstDraft, TypeConfig};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Actor {
     Person,
-    Agent(String),
+    /// An agent, by the name hoja records, and where its call came from when
+    /// another Tracon node made it and sent it here.
+    Agent(String, Option<Via>),
+}
+
+impl Actor {
+    /// An agent whose call was made on this node.
+    pub fn agent(name: impl Into<String>) -> Self {
+        Self::Agent(name.into(), None)
+    }
+}
+
+/// A write another Tracon node holding the channel sent to this one, the
+/// node that owns hoja's data: the node the agent called from, and when it
+/// called. A queued write can land long after the call, so the call's own
+/// time is kept next to the time it was applied.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Via {
+    /// The calling node's id.
+    pub node: String,
+    /// When the call was made there, RFC 3339 in UTC.
+    pub called_at: String,
 }
 
 /// Who a revision is attributed to.
@@ -64,7 +85,7 @@ pub enum Route {
 pub fn person_only_action(actor: &Actor, action: &str) -> Result<(), String> {
     match actor {
         Actor::Person => Ok(()),
-        Actor::Agent(_) => Err(format!("only the person can {action}")),
+        Actor::Agent(..) => Err(format!("only the person can {action}")),
     }
 }
 
@@ -150,7 +171,7 @@ person_only = true
     }
 
     fn agent() -> Actor {
-        Actor::Agent("claude".into())
+        Actor::agent("claude")
     }
 
     fn write<'a>(op: Op, kind: Option<&'a str>, settled: bool, fields: &'a [String]) -> Write<'a> {

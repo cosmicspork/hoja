@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::config::TypeConfig;
-use crate::gates::Author;
+use crate::gates::{Author, Via};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Attribution {
@@ -64,6 +64,9 @@ pub struct Revision {
     pub change: String,
     pub snapshot: Value,
     pub created_at: String,
+    /// The Tracon node the agent's call was made on and when, for a write
+    /// another node sent to this one; `null` for a call made here.
+    pub via: Option<Via>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -122,6 +125,9 @@ pub struct Approval {
     pub result: Option<Value>,
     pub created_at: String,
     pub decided_at: Option<String>,
+    /// The Tracon node the agent's call was made on and when, for a card
+    /// another node's call opened here; `null` for a call made here.
+    pub via: Option<Via>,
     /// The target changed underneath this card since the agent read it.
     pub stale: bool,
     /// The target as it is now, for comparison; null for creates.

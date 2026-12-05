@@ -689,6 +689,7 @@ mod tests {
             change: change.into(),
             snapshot: json!({"fields": fields}),
             created_at: String::new(),
+            via: None,
         }
     }
 
