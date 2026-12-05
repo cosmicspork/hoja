@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.0](https://github.com/cosmicspork/hoja/compare/v0.8.0...v0.9.0) (2026-12-05)
+
+
+### Features
+
+* ship typst in the release archive ([#34](https://github.com/cosmicspork/hoja/issues/34)) ([810ee14](https://github.com/cosmicspork/hoja/commit/810ee1484d45423cd309a4d62a482472173c8231))
+
 ## [0.8.0](https://github.com/cosmicspork/hoja/compare/v0.7.0...v0.8.0) (2026-12-05)
 
 
