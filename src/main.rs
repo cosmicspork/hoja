@@ -47,7 +47,8 @@ enum Command {
         workspace: Option<PathBuf>,
         #[arg(long, default_value_t = 4520)]
         port: u16,
-        /// The Typst compiler [default: typst].
+        /// The Typst compiler [default: the typst next to hoja, else typst on
+        /// PATH].
         #[arg(long, env = "HOJA_TYPST")]
         typst: Option<PathBuf>,
         /// Tracon plugin mode: the Unix socket the node names.
@@ -426,7 +427,12 @@ async fn main() -> ExitCode {
             typst,
             ..
         } => match workspace {
-            Some(workspace) => serve(workspace, port, typst.unwrap_or("typst".into())).await,
+            Some(workspace) => {
+                let typst = typst
+                    .or_else(hoja::plugin::bundled_typst)
+                    .unwrap_or_else(|| "typst".into());
+                serve(workspace, port, typst).await
+            }
             None => Err(anyhow::anyhow!("hoja serve needs --workspace")),
         },
         _ => agent_command(cli).await,

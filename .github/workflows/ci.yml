@@ -55,6 +55,7 @@ jobs:
       # missing, so the version check fails the job instead of letting them.
       - uses: typst-community/setup-typst@00ad6338f0b34724ea002136bfb701a6c18585b0 # v5.3.2
         with:
+          # The version release.yml ships in the archives (TYPST_VERSION).
           typst-version: 0.15.1
       - run: typst --version
       - name: Install Rust

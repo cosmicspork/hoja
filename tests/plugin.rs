@@ -42,8 +42,8 @@ fn copy_example(to: &Path) {
     }
 }
 
-fn command(dir: &Path) -> Command {
-    let mut cmd = Command::new(BIN);
+fn command(bin: &Path, dir: &Path) -> Command {
+    let mut cmd = Command::new(bin);
     cmd.env_clear()
         .env("TRACON_PLUGIN_TOKEN", TOKEN)
         .env(
@@ -182,10 +182,20 @@ impl Plugin {
         node_socket: Option<&Path>,
         read_only: bool,
     ) -> Self {
+        Self::start_bin(Path::new(BIN), setup, node_socket, read_only).await
+    }
+
+    /// Started from `bin` rather than the built binary where cargo left it.
+    async fn start_bin(
+        bin: &Path,
+        setup: impl FnOnce(&Path),
+        node_socket: Option<&Path>,
+        read_only: bool,
+    ) -> Self {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("data")).unwrap();
         setup(&dir.path().join("data"));
-        let mut command = command(dir.path());
+        let mut command = command(bin, dir.path());
         if let Some(path) = node_socket {
             command.arg("--node-socket").arg(path);
         }
@@ -582,7 +592,7 @@ async fn mcp_answers_and_sigterm_removes_the_socket() {
 async fn plugin_mode_needs_the_contract_environment_and_refuses_a_non_socket() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join("data")).unwrap();
-    let output = command(dir.path())
+    let output = command(Path::new(BIN), dir.path())
         .env_remove("TRACON_NODE_KEY")
         .stderr(Stdio::piped())
         .output()
@@ -592,7 +602,7 @@ async fn plugin_mode_needs_the_contract_environment_and_refuses_a_non_socket() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("TRACON_NODE_KEY"));
 
     std::fs::write(dir.path().join("hoja.sock"), "not a socket").unwrap();
-    let output = command(dir.path())
+    let output = command(Path::new(BIN), dir.path())
         .stderr(Stdio::piped())
         .output()
         .await
@@ -608,7 +618,7 @@ async fn plugin_mode_needs_the_contract_environment_and_refuses_a_non_socket() {
 /// Typst runs from the fixed list with no PATH or HOME in the environment.
 #[tokio::test]
 async fn pdfs_render_with_typst_found_without_a_path() {
-    if hoja::plugin::find_typst(None, &hoja::plugin::TYPST_CANDIDATES).is_none() {
+    if hoja::plugin::find_typst(None, None, &hoja::plugin::TYPST_CANDIDATES).is_none() {
         eprintln!("skipped: no typst in {:?}", hoja::plugin::TYPST_CANDIDATES);
         return;
     }
@@ -635,6 +645,58 @@ async fn pdfs_render_with_typst_found_without_a_path() {
     let (status, pdf) = plugin.person("POST", "/api/templates/preview", &body).await;
     assert_eq!(status, 200, "{pdf}");
     assert_eq!(pdf["pdf"], true, "{pdf}");
+}
+
+/// The release archive ships `bin/typst` beside `bin/hoja`; with no
+/// plugin.toml, that copy runs ahead of any on the host.
+#[tokio::test]
+async fn the_typst_shipped_beside_hoja_runs_first() {
+    // Under cargo's own target directory, so the binary can be hard-linked
+    // rather than copied.
+    let install = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let bin = install.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let hoja = bin.join("hoja");
+    if std::fs::hard_link(BIN, &hoja).is_err() {
+        std::fs::copy(BIN, &hoja).unwrap();
+    }
+    let typst = bin.join("typst");
+    std::fs::write(
+        &typst,
+        "#!/bin/sh\necho 'the bundled typst ran' >&2\nexit 1\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&typst, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let plugin = Plugin::start_bin(&hoja, copy_example, None, false).await;
+    let (_, state) = plugin.person("GET", "/api/state", "").await;
+    let hash_of = |path: &str| {
+        state["templates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["path"] == path)
+            .unwrap()["file_hash"]
+            .clone()
+    };
+    let accept = json!({"path": "common.typ", "hash": hash_of("common.typ")}).to_string();
+    let (status, answer) = plugin
+        .person("POST", "/api/templates/accept", &accept)
+        .await;
+    assert_eq!(status, 200, "{answer}");
+    let body = json!({"path": "status-report.typ", "hash": hash_of("status-report.typ"),
+                      "type": "status-report"})
+    .to_string();
+    let (status, answer) = plugin.person("POST", "/api/templates/preview", &body).await;
+    assert_eq!(status, 422, "{answer}");
+    assert_eq!(answer["error"], "render_failed", "{answer}");
+    assert!(
+        answer["message"]
+            .as_str()
+            .unwrap()
+            .contains("the bundled typst ran"),
+        "{answer}"
+    );
 }
 
 /// The context the node signs onto a tool call or a preview of one.

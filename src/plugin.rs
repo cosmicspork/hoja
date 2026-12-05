@@ -74,8 +74,8 @@ pub const CONTEXT_HEADER: &str = "tracon-context";
 const MAX_FORWARDED_BODY: usize = 1024 * 1024;
 /// JSON-RPC error code for a call its caller context refuses.
 pub const REFUSED: i64 = -32001;
-/// Where Typst is looked for when `plugin.toml` names none: there is no
-/// `PATH` to search.
+/// Where Typst is looked for when `plugin.toml` names none and no `typst`
+/// ships next to hoja: there is no `PATH` to search.
 pub const TYPST_CANDIDATES: [&str; 4] = [
     "/home/linuxbrew/.linuxbrew/bin/typst",
     "/opt/homebrew/bin/typst",
@@ -90,8 +90,9 @@ pub struct PluginConfig {
     /// The workspace: `hoja.toml`, `types/`, `templates/`, `hoja.sqlite3`.
     /// Default: the data directory itself. Relative paths are from it.
     pub workspace: Option<PathBuf>,
-    /// The Typst compiler. Default: the first of [`TYPST_CANDIDATES`] found.
-    /// Without one, PDFs fail with `typst_missing`; Markdown and HTML still
+    /// The Typst compiler. Default: the `typst` next to the hoja binary (the
+    /// release archive ships one), else the first of [`TYPST_CANDIDATES`]
+    /// found. Without one, PDFs fail with `typst_missing`; Markdown and HTML still
     /// build.
     pub typst: Option<PathBuf>,
     /// A loopback address to serve the agent API on, for the hoja CLI.
@@ -125,16 +126,39 @@ impl PluginConfig {
     }
 }
 
-/// The Typst binary to run: the configured one, else the first candidate
-/// that exists. `None` when there is neither.
-pub fn find_typst(configured: Option<&Path>, candidates: &[&str]) -> Option<PathBuf> {
+/// The Typst binary to run: the configured one, else the bundled one, else
+/// the first candidate that exists. `None` when there is none of them.
+pub fn find_typst(
+    configured: Option<&Path>,
+    bundled: Option<&Path>,
+    candidates: &[&str],
+) -> Option<PathBuf> {
     if let Some(path) = configured {
+        return Some(path.to_path_buf());
+    }
+    if let Some(path) = bundled.filter(|path| path.is_file()) {
         return Some(path.to_path_buf());
     }
     candidates
         .iter()
         .map(PathBuf::from)
         .find(|path| path.is_file())
+}
+
+/// The `typst` the release archive puts next to the running hoja binary,
+/// when there is one.
+pub fn bundled_typst() -> Option<PathBuf> {
+    sibling_typst(&std::env::current_exe().ok()?)
+}
+
+/// The `typst` in the same directory as `exe`, after resolving symlinks, so
+/// a hoja linked onto `PATH` still finds the copy unpacked beside it.
+pub fn sibling_typst(exe: &Path) -> Option<PathBuf> {
+    let exe = std::fs::canonicalize(exe).unwrap_or_else(|_| exe.to_path_buf());
+    let typst = exe
+        .parent()?
+        .join(format!("typst{}", std::env::consts::EXE_SUFFIX));
+    typst.is_file().then_some(typst)
 }
 
 /// What every `/api` request on the socket is checked against.
@@ -522,7 +546,11 @@ pub async fn serve(
     let config = PluginConfig::load(data)?;
     let (workspace, store) = open(data, &config, mode)?;
     let store = Arc::new(store);
-    let typst = match find_typst(config.typst.as_deref(), &TYPST_CANDIDATES) {
+    let typst = match find_typst(
+        config.typst.as_deref(),
+        bundled_typst().as_deref(),
+        &TYPST_CANDIDATES,
+    ) {
         Some(path) => {
             if !path.is_file() {
                 eprintln!(
@@ -534,8 +562,9 @@ pub async fn serve(
         }
         None => {
             eprintln!(
-                "hoja: no Typst compiler found (looked in {}); PDFs will fail until \
-                 plugin.toml names one as `typst`. Markdown and HTML build without it",
+                "hoja: no Typst compiler found (looked next to hoja and in {}); PDFs will \
+                 fail until plugin.toml names one as `typst`. Markdown and HTML build \
+                 without it",
                 TYPST_CANDIDATES.join(", ")
             );
             PathBuf::from("typst")
@@ -626,19 +655,66 @@ mod tests {
     use super::*;
 
     #[test]
-    fn typst_is_the_configured_one_or_the_first_found() {
+    fn typst_is_the_configured_one_then_the_bundled_one_then_the_first_found() {
         let dir = tempfile::tempdir().unwrap();
         let found = dir.path().join("typst");
         std::fs::write(&found, "").unwrap();
         let missing = dir.path().join("missing");
         let candidates = [missing.to_str().unwrap(), found.to_str().unwrap()];
-        assert_eq!(find_typst(None, &candidates), Some(found.clone()));
-        assert_eq!(find_typst(None, &candidates[..1]), None);
+        assert_eq!(find_typst(None, None, &candidates), Some(found.clone()));
+        assert_eq!(find_typst(None, None, &candidates[..1]), None);
         let configured = Path::new("/somewhere/typst");
         assert_eq!(
-            find_typst(Some(configured), &candidates),
+            find_typst(Some(configured), None, &candidates),
             Some(configured.to_path_buf())
         );
+
+        let bundled = dir.path().join("bundled");
+        std::fs::write(&bundled, "").unwrap();
+        assert_eq!(
+            find_typst(None, Some(&bundled), &candidates),
+            Some(bundled.clone())
+        );
+        assert_eq!(
+            find_typst(None, Some(&bundled), &candidates[..1]),
+            Some(bundled.clone())
+        );
+        assert_eq!(
+            find_typst(Some(configured), Some(&bundled), &candidates),
+            Some(configured.to_path_buf())
+        );
+        // A bundled path that does not exist falls through to the candidates.
+        assert_eq!(
+            find_typst(None, Some(&missing), &candidates),
+            Some(found.clone())
+        );
+    }
+
+    #[test]
+    fn the_bundled_typst_sits_next_to_hoja_through_symlinks() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("install/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let hoja = bin.join("hoja");
+        std::fs::write(&hoja, "").unwrap();
+        assert_eq!(sibling_typst(&hoja), None);
+
+        std::fs::write(bin.join("typst"), "").unwrap();
+        let typst = std::fs::canonicalize(bin.join("typst")).unwrap();
+        assert_eq!(sibling_typst(&hoja), Some(typst.clone()));
+
+        // hoja linked onto PATH elsewhere still finds the typst beside the
+        // real binary, not one beside the link.
+        let path_dir = dir.path().join("path");
+        std::fs::create_dir_all(&path_dir).unwrap();
+        let link = path_dir.join("hoja");
+        std::os::unix::fs::symlink(&hoja, &link).unwrap();
+        assert_eq!(sibling_typst(&link), Some(typst));
+
+        // A directory named typst is not a compiler.
+        std::fs::remove_file(bin.join("typst")).unwrap();
+        std::fs::create_dir(bin.join("typst")).unwrap();
+        assert_eq!(sibling_typst(&hoja), None);
     }
 
     /// The node that sent a call waits 25 seconds for the owner's answer,
