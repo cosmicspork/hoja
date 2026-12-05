@@ -27,14 +27,35 @@ version = "0.7.0"
 contract = 1
 exec = ["bin/hoja", "serve"]
 node_methods = ["approval/request", "approval/status", "approval/withdraw"]
+# Replicated data (Tracon 0.69): one node of each channel owns hoja's data,
+# and the channel's other nodes hold a read copy and send writes to it. The
+# owner runs `hoja export --data <dir> --out <dir>` (src/export.rs) for the
+# copy: the database, taken with VACUUM INTO and left as one file, and the
+# workspace's hoja.toml, types/, templates/, samples/ and fonts/, without
+# out/ or plugin.toml. The other nodes start `serve --read-only` on it,
+# which refuses every write and never touches cards.
+#
+# data_schema is the database's schema version, store::SCHEMA (the
+# migrations' count); tests/manifest.rs holds the two together. An older
+# copy still reads: a read-only instance migrates it in memory.
+replica = "snapshot"
+export = ["bin/hoja", "export"]
+data_schema = 5
 
 # Each [[tool]] declares the description and input_schema `serve` lists
 # (tests/declared_tools.rs holds them to it), so the node offers the tools
 # without starting the plugin and starts it on the first call. Nodes before
 # Tracon 0.69 refuse both keys.
+#
+# Each also declares `replica`: how a node holding only a read copy answers
+# it. Reads are answered from the copy; a write goes to the owner, "queue"d
+# while it is away or refused ("owner") when the caller needs the answer.
+#
+# replica "read": a read; the copy answers it.
 [[tool]]
 name = "types"
 hint = "read"
+replica = "read"
 description = "List the accepted document types: their record kinds, fields, which fields only the person may write, sections and lints. Read this before writing records or documents."
 
 [tool.input_schema]
@@ -43,9 +64,11 @@ description = "No input."
 additionalProperties = false
 properties = {}
 
+# replica "read": a read; the copy answers it.
 [[tool]]
 name = "records"
 hint = "read"
+replica = "read"
 description = "List records, optionally of one type and kind."
 
 [tool.input_schema]
@@ -56,9 +79,13 @@ additionalProperties = false
 type = { description = "Only records of this document type.", type = ["string", "null"] }
 kind = { description = "Only records of this kind.", type = ["string", "null"] }
 
+# replica "read": a read; the copy answers it. Its version may trail the
+# owner's by the copy's age, and a record_edit against it then answers
+# conflict.
 [[tool]]
 name = "record_show"
 hint = "read"
+replica = "read"
 description = "Read a record and its revisions: who changed what, and when. Its version is what record_edit needs."
 
 [tool.input_schema]
@@ -70,9 +97,14 @@ additionalProperties = false
 [tool.input_schema.properties]
 id = { type = "string", description = "The id in the path." }
 
+# replica "queue": a new record has no version to go stale and its result (the
+# record, or a card) is not needed to go on, so logging a status item or a
+# RAID entry can wait for an owner that is away. plugin_write_status reports
+# the outcome.
 [[tool]]
 name = "record_create"
 hint = "write"
+replica = "queue"
 description = "Create a record. Where the type lets agents write directly it is created at once (state applied); otherwise it becomes a card the person accepts or rejects (state awaiting_person, with an approval_id for card_status). A kind with a proposal_source takes new records only as cards that fill that field with where the facts come from."
 
 [tool.input_schema]
@@ -86,9 +118,13 @@ kind = { description = "The record kind, one the type declares.", type = "string
 fields = { description = "Field values by name, as the kind declares them.", type = "object", additionalProperties = true, default = {} }
 note = { description = "Why, shown to the person on any card this opens.", type = "string", default = "", x-tracon-format = "markdown" }
 
+# replica "owner": it is checked against the version the agent read, and the
+# answer (applied, a card, or conflict) decides what the agent does next.
+# Held for hours it would most likely land as a conflict nobody acts on.
 [[tool]]
 name = "record_edit"
 hint = "write"
+replica = "owner"
 description = "Change fields of a record you read at `version`. Applied at once where the type allows it; otherwise a card for the person, which goes stale if the record moves before they decide. Fields only the person may write are refused."
 
 [tool.input_schema]
@@ -102,9 +138,11 @@ version = { description = "The version you read. A change against an older one i
 fields = { description = "A patch: only the named fields change; null clears one.", type = "object", additionalProperties = true }
 note = { description = "Why, shown to the person on any card this opens.", type = "string", default = "", x-tracon-format = "markdown" }
 
+# replica "read": a read; the copy answers it.
 [[tool]]
 name = "documents"
 hint = "read"
+replica = "read"
 description = "List documents, optionally of one type."
 
 [tool.input_schema]
@@ -114,9 +152,11 @@ additionalProperties = false
 [tool.input_schema.properties]
 type = { description = "Only documents of this type.", type = ["string", "null"] }
 
+# replica "read": a read; the copy answers it.
 [[tool]]
 name = "document_show"
 hint = "read"
+replica = "read"
 description = "Read a document as it resolves: its fields and selected records, the content hash, lint findings (and whether any block approval) and the exports its type offers."
 
 [tool.input_schema]
@@ -128,9 +168,12 @@ additionalProperties = false
 [tool.input_schema.properties]
 id = { type = "string", description = "The id in the path." }
 
+# replica "owner": the agent goes on to select and edit the new document by its
+# id and version, which only the owner's answer gives.
 [[tool]]
 name = "document_create"
 hint = "write"
+replica = "owner"
 description = "Create a document. Applied at once or held as a card for the person, as the type says."
 
 [tool.input_schema]
@@ -144,9 +187,12 @@ title = { type = "string" }
 fields = { description = "Document field values by name, as the type declares them.", type = "object", additionalProperties = true, default = {} }
 note = { description = "Why, shown to the person on any card this opens.", type = "string", default = "", x-tracon-format = "markdown" }
 
+# replica "owner": checked against the version the agent read; the agent acts on
+# the answer.
 [[tool]]
 name = "document_edit"
 hint = "write"
+replica = "owner"
 description = "Change a document's title or fields, against the `version` you read. Applied at once or held as a card for the person, as the type says."
 
 [tool.input_schema]
@@ -161,9 +207,12 @@ title = { description = "A new title; omit to keep it.", type = ["string", "null
 fields = { description = "A patch: only the named fields change; null clears one.", type = "object", additionalProperties = true, default = {} }
 note = { description = "Why, shown to the person on any card this opens.", type = "string", default = "", x-tracon-format = "markdown" }
 
+# replica "owner": checked against the version the agent read; the agent acts on
+# the answer.
 [[tool]]
 name = "document_select"
 hint = "write"
+replica = "owner"
 description = "Set a section's records, in order, against the document `version` you read. Records left out are omitted."
 
 [tool.input_schema]
@@ -178,9 +227,12 @@ version = { description = "The document version you read.", type = "integer", fo
 record_ids = { description = "The section's records, in order. Records left out are omitted; an\nempty list clears the section.", type = "array", items = { type = "string" } }
 note = { description = "Why, shown to the person on any card this opens.", type = "string", default = "", x-tracon-format = "markdown" }
 
+# replica "owner": the agent wants the export (its path and whether it is a
+# draft) now, and the file is written on the owner.
 [[tool]]
 name = "document_build"
 hint = "write"
+replica = "owner"
 description = "Render a document into the workspace's out/ directory and return the path. A draft is named as a draft; only the person approves."
 
 [tool.input_schema]
@@ -193,9 +245,14 @@ additionalProperties = false
 id = { type = "string", description = "The id in the path." }
 format = { description = "The export to write, one the type lists in `exports`.", "$ref" = "#/$defs/Format" }
 
+# replica "owner": a card is decided on the owner (its page, or the Tracon queue
+# it was raised in), and the copy can trail that by minutes, since only
+# tool writes make the owner export at once. A call sent from another node
+# waits at most 20 seconds, inside the 25 the sending node waits.
 [[tool]]
 name = "card_status"
 hint = "read"
+replica = "owner"
 description = "Wait up to `wait` seconds (at most 45) for the person to decide a card. still_waiting means call again with the same id; accepted, rejected and changes_requested carry the person's reason, and stale means the target moved since you read it."
 
 [tool.input_schema]

@@ -61,6 +61,22 @@ enum Command {
         /// manifest names `node_methods`.
         #[arg(long, requires = "socket")]
         node_socket: Option<PathBuf>,
+        /// Tracon plugin mode: --data is a read copy of data another node
+        /// owns. Reads and the page work; every write is refused, and
+        /// nothing is written to the directory.
+        #[arg(long, requires = "socket")]
+        read_only: bool,
+    },
+    /// Copy this instance's data for a Tracon node to send to the channel's
+    /// other nodes: a consistent copy of the database and the workspace's
+    /// files, written into --out, then `{"schema": N}` on the last line.
+    Export {
+        /// The plugin's data directory; its plugin.toml may name the workspace.
+        #[arg(long)]
+        data: PathBuf,
+        /// An empty directory to write the copy into.
+        #[arg(long)]
+        out: PathBuf,
     },
     /// Serve hoja's agent tools over MCP on stdio, for any MCP client. Each
     /// tool is the agent API call of the same name, sent to the hoja server
@@ -238,7 +254,7 @@ async fn agent_command(cli: Cli) -> Result<()> {
     let client = Client::new(client::server_url(&cli.server)?, agent)?;
     let seg = client::segment;
     let value = match cli.command {
-        Command::Serve { .. } => unreachable!(),
+        Command::Serve { .. } | Command::Export { .. } => unreachable!(),
         Command::Mcp => {
             let host = hoja::mcp::Standalone { client };
             return hoja::mcp::stdio(Arc::new(host)).await;
@@ -387,8 +403,23 @@ async fn main() -> ExitCode {
             socket: Some(socket),
             data: Some(data),
             node_socket,
+            read_only,
             ..
-        } => hoja::plugin::serve(&socket, &data, node_socket.as_deref()).await,
+        } => {
+            let mode = if read_only {
+                hoja::plugin::Mode::ReadOnly
+            } else {
+                hoja::plugin::Mode::Owner
+            };
+            hoja::plugin::serve(&socket, &data, node_socket.as_deref(), mode).await
+        }
+        Command::Export { data, out } => hoja::export::export(&data, &out).map(|exported| {
+            eprintln!(
+                "hoja: exported {} bytes of data at schema {}",
+                exported.bytes, exported.schema
+            );
+            println!("{}", json!({"schema": exported.schema}));
+        }),
         Command::Serve {
             workspace,
             port,

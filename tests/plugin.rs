@@ -168,12 +168,29 @@ impl Plugin {
     /// Started as a node whose manifest names `node_methods` starts it:
     /// with `--node-socket`.
     async fn start_with(setup: impl FnOnce(&Path), node_socket: Option<&Path>) -> Self {
+        Self::start_as(setup, node_socket, false).await
+    }
+
+    /// Started as a node that holds only a read copy of hoja's data starts
+    /// it: `--read-only`, with `--data` naming the copy `setup` writes.
+    async fn start_read_only(setup: impl FnOnce(&Path), node_socket: Option<&Path>) -> Self {
+        Self::start_as(setup, node_socket, true).await
+    }
+
+    async fn start_as(
+        setup: impl FnOnce(&Path),
+        node_socket: Option<&Path>,
+        read_only: bool,
+    ) -> Self {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("data")).unwrap();
         setup(&dir.path().join("data"));
         let mut command = command(dir.path());
         if let Some(path) = node_socket {
             command.arg("--node-socket").arg(path);
+        }
+        if read_only {
+            command.arg("--read-only");
         }
         let child = command.spawn().unwrap();
         let plugin = Self {
@@ -810,6 +827,8 @@ struct Node {
     asked: std::sync::Arc<std::sync::Mutex<Vec<Value>>>,
     decided: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, Value>>>,
     withdrawals: std::sync::Arc<std::sync::Mutex<Vec<Value>>>,
+    /// Every request on the socket, by method, answered or not.
+    calls: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
     _dir: std::sync::Arc<tempfile::TempDir>,
     path: PathBuf,
 }
@@ -824,6 +843,7 @@ impl Node {
             asked: Default::default(),
             decided: Default::default(),
             withdrawals: Default::default(),
+            calls: Default::default(),
             _dir: std::sync::Arc::new(dir),
             path: path.clone(),
         };
@@ -833,6 +853,10 @@ impl Node {
             Json(request): Json<Value>,
         ) -> (axum::http::StatusCode, Json<Value>) {
             let id = request["id"].clone();
+            node.calls
+                .lock()
+                .unwrap()
+                .push(request["method"].as_str().unwrap_or_default().to_string());
             let error = |code: i64, message: &str| json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}});
             let bearer = headers
                 .get("authorization")
@@ -905,6 +929,10 @@ impl Node {
 
     fn withdrawals(&self) -> Vec<Value> {
         self.withdrawals.lock().unwrap().clone()
+    }
+
+    fn calls(&self) -> Vec<String> {
+        self.calls.lock().unwrap().clone()
     }
 
     fn decide(&self, approval: &str, decision: Value) {
@@ -1097,4 +1125,538 @@ async fn without_the_node_method_a_tool_card_waits_in_hojas_queue() {
     let (error, risk) = plugin.tool("record_create", create).await;
     assert!(!error, "{risk}");
     assert_eq!(risk["state"], "awaiting_person");
+}
+
+// ---- replicated data (Tracon 0.69) ------------------------------------------
+
+/// `hoja export` as the owner node runs it: an empty environment but for
+/// `TRACON_CONTRACT`, in the data directory.
+async fn export(data: &Path, out: &Path) -> std::process::Output {
+    Command::new(BIN)
+        .env_clear()
+        .env("TRACON_CONTRACT", "1")
+        .current_dir(data)
+        .arg("export")
+        .arg("--data")
+        .arg(data)
+        .arg("--out")
+        .arg(out)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .output()
+        .await
+        .unwrap()
+}
+
+fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_tree(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+/// Every path under `dir`, relative, sorted; directories end in `/`.
+fn names(dir: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(path) = stack.pop() {
+        for entry in std::fs::read_dir(&path).unwrap() {
+            let entry = entry.unwrap();
+            let relative = entry
+                .path()
+                .strip_prefix(dir)
+                .unwrap()
+                .display()
+                .to_string();
+            if entry.file_type().unwrap().is_dir() {
+                out.push(format!("{relative}/"));
+                stack.push(entry.path());
+            } else {
+                out.push(relative);
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Every file under `dir` with its length, modification time and contents.
+fn tree(dir: &Path) -> Vec<(String, u64, SystemTime, Vec<u8>)> {
+    let mut out: Vec<_> = names(dir)
+        .into_iter()
+        .filter(|n| !n.ends_with('/'))
+        .map(|n| {
+            let path = dir.join(&n);
+            let meta = std::fs::metadata(&path).unwrap();
+            (
+                n,
+                meta.len(),
+                meta.modified().unwrap(),
+                std::fs::read(path).unwrap(),
+            )
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// Take or give back write permission on everything under `dir`.
+fn writable(dir: &Path, yes: bool) {
+    for name in names(dir) {
+        let path = dir.join(&name);
+        let mode = match (name.ends_with('/'), yes) {
+            (true, true) => 0o755,
+            (true, false) => 0o555,
+            (false, true) => 0o644,
+            (false, false) => 0o444,
+        };
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+    let mode = if yes { 0o755 } else { 0o555 };
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap();
+}
+
+/// What an owner holds once an agent and the person have worked in it.
+struct Worked {
+    item: String,
+    doc: String,
+    card: String,
+}
+
+async fn work(owner: &Plugin) -> Worked {
+    owner.accept("status-report").await;
+    owner.accept("raid").await;
+    let (error, item) = owner
+        .tool(
+            "record_create",
+            json!({"type": "status-report", "kind": "item",
+                   "fields": {"text": "Shipped", "status": "done", "refs": ["!1"]}}),
+        )
+        .await;
+    assert!(!error, "{item}");
+    let item = item["result"]["id"].as_str().unwrap().to_string();
+    let (error, risk) = owner
+        .tool(
+            "record_create",
+            json!({"type": "raid", "kind": "risk", "fields": {"title": "Vendor slips"}}),
+        )
+        .await;
+    assert!(!error, "{risk}");
+    let card = risk["approval_id"].as_str().unwrap().to_string();
+    let (error, doc) = owner
+        .tool(
+            "document_create",
+            json!({"type": "status-report", "title": "October", "fields": {"period": "2026-10"}}),
+        )
+        .await;
+    assert!(!error, "{doc}");
+    let (doc, version) = (
+        doc["result"]["id"].as_str().unwrap().to_string(),
+        doc["result"]["version"].clone(),
+    );
+    let (error, selected) = owner
+        .tool(
+            "document_select",
+            json!({"id": doc, "section": "done", "version": version, "record_ids": [item]}),
+        )
+        .await;
+    assert!(!error, "{selected}");
+    let body = json!({"type": "status-report", "kind": "item",
+                      "fields": {"text": "Planned", "status": "next", "refs": ["!2"]}});
+    let (status, mine) = owner
+        .person("POST", "/api/records", &body.to_string())
+        .await;
+    assert_eq!(status, 200, "{mine}");
+    Worked { item, doc, card }
+}
+
+#[tokio::test]
+async fn an_export_serves_read_only_with_the_same_data() {
+    // The owner's data is in a workspace plugin.toml names, as on a node
+    // that kept a standalone workspace in place.
+    let workspace = tempfile::tempdir().unwrap();
+    copy_example(workspace.path());
+    let config = format!("workspace = {:?}\n", workspace.path().display().to_string());
+    let owner =
+        Plugin::start(|data| std::fs::write(data.join("plugin.toml"), config).unwrap()).await;
+    let worked = work(&owner).await;
+    let (error, built) = owner
+        .tool("document_build", json!({"id": worked.doc, "format": "md"}))
+        .await;
+    assert!(!error, "{built}");
+    assert!(workspace.path().join("out").is_dir());
+
+    // Taken while the owner serves, WAL and all.
+    let out = tempfile::tempdir().unwrap();
+    let output = export(&owner.data(), out.path()).await;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let last: Value = serde_json::from_str(stdout.lines().last().unwrap()).unwrap();
+    assert_eq!(last, json!({"schema": hoja::store::SCHEMA}));
+
+    // The workspace's data, not the data directory's: the database alone,
+    // and the files beside it, without out/, plugin.toml or anything else.
+    let top: Vec<String> = names(out.path())
+        .into_iter()
+        .filter(|n| !n.trim_end_matches('/').contains('/'))
+        .collect();
+    assert_eq!(
+        top,
+        [
+            "hoja.sqlite3",
+            "hoja.toml",
+            "samples/",
+            "templates/",
+            "types/"
+        ]
+    );
+    for dir in ["templates", "types", "samples"] {
+        assert_eq!(
+            names(&out.path().join(dir)),
+            names(&workspace.path().join(dir))
+        );
+    }
+    assert_eq!(
+        names(&owner.data()),
+        ["plugin.toml"],
+        "nothing written there"
+    );
+
+    // Served read-only from the copy alone: no plugin.toml, no workspace.
+    let copy = out.path().to_path_buf();
+    let reader = Plugin::start_read_only(|data| copy_tree(&copy, data), None).await;
+    let before = tree(&reader.data());
+    let reads = [
+        ("types", json!({})),
+        ("records", json!({})),
+        ("records", json!({"type": "raid"})),
+        ("record_show", json!({"id": worked.item})),
+        ("documents", json!({})),
+        ("document_show", json!({"id": worked.doc})),
+        (
+            "card_status",
+            json!({"approval_id": worked.card, "wait": 0}),
+        ),
+    ];
+    for (tool, args) in reads {
+        let (error, theirs) = owner.tool(tool, args.clone()).await;
+        assert!(!error, "{tool}: {theirs}");
+        let (error, ours) = reader.tool(tool, args).await;
+        assert!(!error, "{tool}: {ours}");
+        assert_eq!(ours, theirs, "{tool}");
+    }
+    let doc = format!("/api/documents/{}", worked.doc);
+    for target in ["/api/records", doc.as_str(), "/api/approvals"] {
+        let (status, theirs) = owner.person("GET", target, "").await;
+        assert_eq!(status, 200, "{target}: {theirs}");
+        let (status, ours) = reader.person("GET", target, "").await;
+        assert_eq!(status, 200, "{target}: {ours}");
+        assert_eq!(ours, theirs, "{target}");
+    }
+    let (_, state) = reader.person("GET", "/api/state", "").await;
+    assert_eq!(state["read_only"], true);
+    assert_eq!(state["owner"], "Sam Rivera");
+    let (_, state) = owner.person("GET", "/api/state", "").await;
+    assert_eq!(state["read_only"], false);
+    assert_eq!(tree(&reader.data()), before, "the read copy is untouched");
+}
+
+#[tokio::test]
+async fn a_read_copy_refuses_every_write_and_writes_nothing() {
+    let owner = Plugin::start(copy_example).await;
+    let worked = work(&owner).await;
+    let out = tempfile::tempdir().unwrap();
+    assert!(export(&owner.data(), out.path()).await.status.success());
+
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let copy = out.path().to_path_buf();
+    let reader = Plugin::start_read_only(
+        |data| {
+            copy_tree(&copy, data);
+            let config = format!("agent_listen = \"127.0.0.1:{port}\"\n");
+            std::fs::write(data.join("plugin.toml"), config).unwrap();
+            // A read copy needs no write permission on its directory.
+            writable(data, false);
+        },
+        None,
+    )
+    .await;
+    let before = tree(&reader.data());
+    let refused = |what: &str, status: u16, answer: &Value| {
+        assert_eq!(status, 403, "{what}: {answer}");
+        assert_eq!(answer["error"], "read_only", "{what}: {answer}");
+        let message = answer["message"].as_str().unwrap();
+        assert!(message.contains("node that owns the data"), "{message}");
+    };
+
+    // Every write tool.
+    let (item, doc, card) = (&worked.item, &worked.doc, &worked.card);
+    let writes = [
+        (
+            "record_create",
+            json!({"type": "status-report", "kind": "item",
+                   "fields": {"text": "No", "status": "done", "refs": ["!9"]}}),
+        ),
+        (
+            "record_edit",
+            json!({"id": item, "version": 1, "fields": {"text": "No"}}),
+        ),
+        (
+            "document_create",
+            json!({"type": "status-report", "title": "No", "fields": {"period": "2026-11"}}),
+        ),
+        (
+            "document_edit",
+            json!({"id": doc, "version": 2, "title": "No"}),
+        ),
+        (
+            "document_select",
+            json!({"id": doc, "section": "done", "version": 2, "record_ids": []}),
+        ),
+        ("document_build", json!({"id": doc, "format": "md"})),
+    ];
+    let mut tools: Vec<&str> = writes.iter().map(|(t, _)| *t).collect();
+    tools.sort();
+    let mut every: Vec<&str> = hoja::ops::OPS
+        .iter()
+        .filter(|op| op.writes)
+        .map(|op| op.name)
+        .collect();
+    every.sort();
+    assert_eq!(tools, every, "each write tool is tried");
+    for (tool, args) in writes {
+        let (error, answer) = reader.tool(tool, args).await;
+        assert!(error, "{tool}: {answer}");
+        assert_eq!(answer["error"], "read_only", "{tool}: {answer}");
+    }
+
+    // Every write of the page's API.
+    let page = [
+        (
+            "POST",
+            "/api/types/raid/accept".to_string(),
+            json!({"hash": "x"}),
+        ),
+        (
+            "POST",
+            "/api/templates/accept".into(),
+            json!({"path": "raid.typ", "hash": "x"}),
+        ),
+        (
+            "POST",
+            "/api/records".into(),
+            json!({"type": "raid", "kind": "issue", "fields": {}}),
+        ),
+        (
+            "PUT",
+            format!("/api/records/{item}"),
+            json!({"version": 1, "fields": {"text": "No"}}),
+        ),
+        (
+            "POST",
+            format!("/api/records/{item}/reviewed"),
+            json!({"version": 1, "reviewed": true}),
+        ),
+        (
+            "POST",
+            format!("/api/records/{item}/delete"),
+            json!({"version": 1}),
+        ),
+        (
+            "POST",
+            "/api/documents".into(),
+            json!({"type": "status-report", "title": "No", "fields": {}}),
+        ),
+        (
+            "PUT",
+            format!("/api/documents/{doc}"),
+            json!({"version": 2, "title": "No", "fields": {}}),
+        ),
+        (
+            "PUT",
+            format!("/api/documents/{doc}/sections/done"),
+            json!({"version": 2, "record_ids": []}),
+        ),
+        (
+            "POST",
+            format!("/api/documents/{doc}/approve"),
+            json!({"version": 2, "hash": "x"}),
+        ),
+        (
+            "POST",
+            format!("/api/documents/{doc}/export"),
+            json!({"format": "md"}),
+        ),
+        (
+            "POST",
+            format!("/api/approvals/{card}/decide"),
+            json!({"decision": "accept"}),
+        ),
+    ];
+    for (method, target, body) in &page {
+        let (status, answer) = reader.person(method, target, &body.to_string()).await;
+        refused(&format!("{method} {target}"), status, &answer);
+    }
+    // Each of the page API's writes is tried.
+    let writes_served = hoja::http::person_api()
+        .routes()
+        .iter()
+        .filter(|(m, p)| {
+            m != axum::http::Method::GET
+                && !["/api/markdown", "/api/templates/preview"].contains(&p.as_str())
+        })
+        .count();
+    assert_eq!(page.len(), writes_served);
+    // The page's previews are reads.
+    let (status, preview) = reader
+        .person("POST", "/api/markdown", "{\"text\":\"*hi*\"}")
+        .await;
+    assert_eq!(status, 200, "{preview}");
+
+    // And the agent API on agent_listen.
+    let agent = || vec![("X-Hoja-Agent", "claude".to_string())];
+    let (status, answer) = tcp(port, "POST", "/api/agent/records", &agent(), &item_body()).await;
+    refused("agent create", status, &answer);
+    let target = format!("/api/agent/documents/{doc}/build");
+    let (status, answer) = tcp(port, "POST", &target, &agent(), "{\"format\":\"md\"}").await;
+    refused("agent build", status, &answer);
+    let (status, records) = tcp(port, "GET", "/api/agent/records", &agent(), "").await;
+    assert_eq!(status, 200, "{records}");
+    assert_eq!(records.as_array().unwrap().len(), 2);
+
+    assert_eq!(tree(&reader.data()), before, "nothing was written");
+    let (status, records) = reader.person("GET", "/api/records", "").await;
+    assert_eq!(status, 200);
+    assert_eq!(records.as_array().unwrap().len(), 2);
+    writable(&reader.data(), true);
+}
+
+fn item_body() -> String {
+    item("From the CLI")
+}
+
+#[tokio::test]
+async fn a_read_copy_never_calls_the_node_about_cards() {
+    // The owner raised the agent's card in its node's queue.
+    let theirs = Node::start(true).await;
+    let owner = Plugin::start_with(copy_example, Some(&theirs.path)).await;
+    let worked = work(&owner).await;
+    assert_eq!(theirs.asked().len(), 1);
+    let out = tempfile::tempdir().unwrap();
+    assert!(export(&owner.data(), out.path()).await.status.success());
+
+    // The copy holds that card and its link to the owner's queue, and the
+    // node starting it passes a node socket all the same.
+    let ours = Node::start(true).await;
+    let copy = out.path().to_path_buf();
+    let reader = Plugin::start_read_only(|data| copy_tree(&copy, data), Some(&ours.path)).await;
+    let before = tree(&reader.data());
+    tokio::time::sleep(hoja::node_cards::SETTLE_EVERY * 3).await;
+    assert_eq!(
+        ours.calls(),
+        Vec::<String>::new(),
+        "no settling, no withdrawing"
+    );
+
+    let status = reader.card_status(&worked.card, 0).await;
+    assert_eq!(status["state"], "still_waiting", "{status}");
+    let path = format!("/api/approvals/{}/decide", worked.card);
+    let (status, answer) = reader
+        .person("POST", &path, "{\"decision\":\"accept\"}")
+        .await;
+    assert_eq!(status, 403, "{answer}");
+    let (error, answer) = reader
+        .tool(
+            "record_create",
+            json!({"type": "raid", "kind": "risk", "fields": {"title": "Another"}}),
+        )
+        .await;
+    assert!(error, "{answer}");
+    tokio::time::sleep(hoja::node_cards::SETTLE_EVERY * 2).await;
+    assert_eq!(ours.calls(), Vec::<String>::new(), "no card raised either");
+    assert_eq!(tree(&reader.data()), before);
+}
+
+/// A write another node sent the owner names that node and when the call
+/// was made there, and hoja keeps both on the revision.
+#[tokio::test]
+async fn a_tool_call_sent_from_another_node_records_where_it_was_made() {
+    let plugin = Plugin::start(copy_example).await;
+    plugin.accept("status-report").await;
+    let args = json!({"type": "status-report", "kind": "item",
+                      "fields": {"text": "Queued", "status": "done", "refs": ["!1"]}});
+    let mut meta = tool_context("record_create", &args, "agent", json!("claude"));
+    meta["caller"]["node"] = json!("cd".repeat(32));
+    meta["caller"]["called_ms"] = json!(1_794_900_000_123i64);
+    meta.as_object_mut().unwrap().remove("signature");
+    let meta = contract::sign(&meta, &key());
+    let answer = plugin.call_with("record_create", &args, meta).await;
+    assert_eq!(answer["result"]["isError"], false, "{answer}");
+    let text = answer["result"]["content"][0]["text"].as_str().unwrap();
+    let created: Value = serde_json::from_str(text).unwrap();
+    let id = created["result"]["id"].as_str().unwrap();
+    let (_, shown) = plugin
+        .person("GET", &format!("/api/records/{id}"), "")
+        .await;
+    assert_eq!(
+        shown["revisions"][0]["via"],
+        json!({"node": "cd".repeat(32), "called_at": "2026-11-17T07:20:00.123Z"})
+    );
+    assert_eq!(shown["revisions"][0]["agent"], "claude");
+}
+
+/// The homelab node has no Typst: a PDF fails, saying so, and Markdown and
+/// HTML still build.
+#[tokio::test]
+async fn without_typst_only_the_pdf_fails() {
+    let plugin = Plugin::start(|data| {
+        copy_example(data);
+        std::fs::write(data.join("plugin.toml"), "typst = \"/nonexistent/typst\"\n").unwrap();
+    })
+    .await;
+    plugin.accept("status-report").await;
+    let (_, state) = plugin.person("GET", "/api/state", "").await;
+    for template in state["templates"].as_array().unwrap() {
+        let body = json!({"path": template["path"], "hash": template["file_hash"]}).to_string();
+        let (status, answer) = plugin.person("POST", "/api/templates/accept", &body).await;
+        assert_eq!(status, 200, "{answer}");
+    }
+    let (error, doc) = plugin
+        .tool(
+            "document_create",
+            json!({"type": "status-report", "title": "October", "fields": {"period": "2026-10"}}),
+        )
+        .await;
+    assert!(!error, "{doc}");
+    let doc = doc["result"]["id"].as_str().unwrap().to_string();
+    for format in ["md", "html"] {
+        let (error, built) = plugin
+            .tool("document_build", json!({"id": doc, "format": format}))
+            .await;
+        assert!(!error, "{format}: {built}");
+    }
+    let (error, pdf) = plugin
+        .tool("document_build", json!({"id": doc, "format": "pdf"}))
+        .await;
+    assert!(error, "{pdf}");
+    assert_eq!(pdf["error"], "typst_missing", "{pdf}");
+    let message = pdf["message"].as_str().unwrap();
+    assert!(message.contains("/nonexistent/typst"), "{message}");
+    assert!(
+        message.contains("Markdown and HTML build without it"),
+        "{message}"
+    );
 }

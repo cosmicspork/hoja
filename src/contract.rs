@@ -18,7 +18,7 @@ use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use serde_json::{Value, json};
 
 use crate::config::{canonical_json, sha256_hex};
-use crate::gates::Actor;
+use crate::gates::{Actor, Via};
 
 /// What the signature is over, ahead of the context.
 pub const LABEL: &str = "tracon/v1/plugin-call";
@@ -164,6 +164,12 @@ pub struct Caller {
     pub session: Option<String>,
     pub harness: Option<String>,
     pub channel: String,
+    /// `caller.node`: on a write another node of the channel sent this one,
+    /// the owner of hoja's data (a queued or forwarded call), the node the
+    /// call was made on.
+    pub node: Option<String>,
+    /// `caller.called_ms`: when that call was made, in Unix milliseconds.
+    pub called_ms: Option<i64>,
 }
 
 /// The author hoja records for an agent whose harness gives no usable name.
@@ -180,7 +186,20 @@ impl Caller {
             .map(str::trim)
             .filter(|h| crate::http::valid_agent_name(h))
             .unwrap_or(UNNAMED_AGENT);
-        Actor::Agent(name.to_string())
+        Actor::Agent(name.to_string(), self.via())
+    }
+
+    /// Where a call another node sent here came from, as hoja records it
+    /// beside the revision or card the call makes. `None` for a call made on
+    /// this node, or one whose origin is not a node id and a time.
+    pub fn via(&self) -> Option<Via> {
+        let node = self.node.as_deref().filter(|n| is_hex(n, 64))?;
+        let called_at = chrono::DateTime::from_timestamp_millis(self.called_ms?)?
+            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        Some(Via {
+            node: node.to_string(),
+            called_at,
+        })
     }
 }
 
@@ -312,6 +331,8 @@ pub fn verify(
         session: optional("session"),
         harness: optional("harness"),
         channel: channel.to_string(),
+        node: optional("node"),
+        called_ms: caller.get("called_ms").and_then(Value::as_i64),
     })
 }
 
@@ -519,7 +540,7 @@ mod tests {
         };
         let ctx = call_context("record_edit", Some(&args), "agent", json!("claude"));
         let caller = call(&ctx, "record_edit", Some(&args)).unwrap();
-        assert_eq!(caller.agent(), Actor::Agent("claude".into()));
+        assert_eq!(caller.agent(), Actor::agent("claude"));
 
         // Signed for other arguments, or another tool.
         let other = json!({"id": "r2", "version": 2, "fields": {}});
@@ -545,7 +566,46 @@ mod tests {
         // A harness name hoja can't record becomes the placeholder.
         let ctx = call_context("types", None, "agent", json!("two words"));
         let caller = call(&ctx, "types", None).unwrap();
-        assert_eq!(caller.agent(), Actor::Agent(UNNAMED_AGENT.into()));
+        assert_eq!(caller.agent(), Actor::agent(UNNAMED_AGENT));
+    }
+
+    /// A write another node sent the owner carries the node and the time of
+    /// the call (Tracon 0.69), signed like the rest; hoja records both.
+    #[test]
+    fn a_call_sent_from_another_node_names_that_node_and_when() {
+        let node = "ab".repeat(32);
+        let forwarded = |node: Value, called_ms: Value| {
+            sign(
+                &json!({
+                    "v": 1, "plugin": PLUGIN, "instance": instance_of("token"), "tool": "types",
+                    "arguments_sha256": arguments_sha256(None),
+                    "caller": { "kind": "agent", "session": "s-1", "harness": "claude",
+                                "node": node, "called_ms": called_ms },
+                    "channel": "personal", "approval_id": null,
+                    "issued_ms": 0, "expires_ms": 30_000, "nonce": NONCE,
+                    "credentials": {},
+                }),
+                &key(),
+            )
+        };
+        let call = |ctx: &Value| verify_call(ctx, "types", None, &env(), 0, &NonceCache::default());
+        let caller = call(&forwarded(json!(node), json!(1_794_900_000_123i64))).unwrap();
+        assert_eq!(caller.node.as_deref(), Some(node.as_str()));
+        assert_eq!(
+            caller.agent(),
+            Actor::Agent(
+                "claude".into(),
+                Some(Via {
+                    node: node.clone(),
+                    called_at: "2026-11-17T07:20:00.123Z".into()
+                })
+            )
+        );
+        // Not a node id, or no time: the call is still the agent's, with no origin.
+        let caller = call(&forwarded(json!("laptop"), json!(1))).unwrap();
+        assert_eq!(caller.agent(), Actor::agent("claude"));
+        let caller = call(&forwarded(json!(node), Value::Null)).unwrap();
+        assert_eq!(caller.agent(), Actor::agent("claude"));
     }
 
     #[test]

@@ -168,7 +168,7 @@ impl Fixture {
 }
 
 fn agent() -> Actor {
-    Actor::Agent("claude".into())
+    Actor::agent("claude")
 }
 
 fn obj(value: Value) -> Map<String, Value> {
@@ -1480,4 +1480,207 @@ fn provenance_follows_revisions_cards_and_approval() {
     assert_eq!(removed, vec!["zero-downtime"]);
     assert_eq!(changed, vec!["16"]);
     assert_eq!((p.summary.changed_words, p.summary.removed_words), (1, 1));
+}
+
+/// Every file under `dir`, with its length, modification time and contents,
+/// to show nothing in it changed or appeared.
+fn tree(dir: &std::path::Path) -> Vec<(String, u64, std::time::SystemTime, Vec<u8>)> {
+    let mut out = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(path) = stack.pop() {
+        for entry in std::fs::read_dir(&path).unwrap() {
+            let entry = entry.unwrap();
+            let meta = entry.metadata().unwrap();
+            if meta.is_dir() {
+                stack.push(entry.path());
+            } else {
+                out.push((
+                    entry.path().display().to_string(),
+                    meta.len(),
+                    meta.modified().unwrap(),
+                    std::fs::read(entry.path()).unwrap(),
+                ));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+#[test]
+fn an_export_is_one_consistent_file_a_read_copy_opens_as_it_was() {
+    let f = Fixture::new();
+    let (item, doc) = f.report();
+    let out = tempfile::tempdir().unwrap();
+    let copy = out.path().join("hoja.sqlite3");
+    // Taken while the store is open, as `serve` holds it.
+    let schema = Store::export(&f.root.join("hoja.sqlite3"), &copy).unwrap();
+    assert_eq!(schema, hoja::store::SCHEMA);
+    let names: Vec<String> = std::fs::read_dir(out.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+        .collect();
+    assert_eq!(names, ["hoja.sqlite3"], "no sidecars");
+
+    let before = tree(out.path());
+    let read = Store::open_read_only(&copy).unwrap();
+    assert!(read.read_only());
+    assert!(!f.store.read_only());
+    assert_eq!(read.record(&item.id).unwrap().fields, item.fields);
+    assert_eq!(
+        read.resolve(&doc.id).unwrap().content_hash(),
+        f.store.resolve(&doc.id).unwrap().content_hash()
+    );
+    assert_eq!(
+        read.revisions("document", &doc.id).unwrap().len(),
+        f.store.revisions("document", &doc.id).unwrap().len()
+    );
+    assert_eq!(
+        read.accepted_types().unwrap().len(),
+        f.store.accepted_types().unwrap().len()
+    );
+    // A write that got past every check above the store still fails here.
+    assert!(matches!(
+        create(
+            &read,
+            &Actor::Person,
+            "status-report",
+            "item",
+            json!({"text": "No", "status": "done", "refs": ["!2"]})
+        ),
+        Err(StoreError::Internal(_))
+    ));
+    drop(read);
+    assert_eq!(tree(out.path()), before, "the read copy was not touched");
+}
+
+#[test]
+fn a_database_never_served_exports_empty() {
+    let dir = tempfile::tempdir().unwrap();
+    let copy = dir.path().join("out.sqlite3");
+    let schema = Store::export(&dir.path().join("hoja.sqlite3"), &copy).unwrap();
+    assert_eq!(schema, hoja::store::SCHEMA);
+    assert!(!dir.path().join("hoja.sqlite3").exists());
+    let read = Store::open_read_only(&copy).unwrap();
+    assert!(read.records(None, None).unwrap().is_empty());
+}
+
+#[test]
+fn an_older_read_copy_reads_and_a_newer_one_is_refused() {
+    let f = Fixture::new();
+    let (item, _) = f.report();
+    let out = tempfile::tempdir().unwrap();
+    let copy = out.path().join("hoja.sqlite3");
+    Store::export(&f.root.join("hoja.sqlite3"), &copy).unwrap();
+
+    // As the release before the provenance columns exported it.
+    let old = rusqlite::Connection::open(&copy).unwrap();
+    old.execute_batch(
+        "ALTER TABLE revisions DROP COLUMN via_node; ALTER TABLE revisions DROP COLUMN called_at;
+         ALTER TABLE approvals DROP COLUMN via_node; ALTER TABLE approvals DROP COLUMN called_at;
+         PRAGMA user_version=4;",
+    )
+    .unwrap();
+    drop(old);
+    let before = tree(out.path());
+    let read = Store::open_read_only(&copy).unwrap();
+    let revisions = read.revisions("record", &item.id).unwrap();
+    assert_eq!(revisions.len(), 1);
+    assert!(revisions[0].via.is_none());
+    drop(read);
+    assert_eq!(tree(out.path()), before, "migrated in memory only");
+
+    let newer = rusqlite::Connection::open(&copy).unwrap();
+    newer.pragma_update(None, "user_version", 99).unwrap();
+    drop(newer);
+    let error = Store::open_read_only(&copy).err().unwrap().to_string();
+    assert!(error.contains("newer"), "{error}");
+}
+
+/// A WAL database without its `-shm` would make SQLite create one even for
+/// a read-only connection; a read copy is opened so that it does not.
+#[test]
+fn a_wal_database_opens_read_only_without_sidecars() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("hoja.sqlite3");
+    drop(Store::init(&path).unwrap());
+    let header = std::fs::read(&path).unwrap();
+    assert_eq!(header[18], 2, "the database is in WAL mode");
+    let before = tree(dir.path());
+    assert_eq!(before.len(), 1);
+    let read = Store::open_read_only(&path).unwrap();
+    assert!(read.records(None, None).unwrap().is_empty());
+    drop(read);
+    assert_eq!(tree(dir.path()), before);
+}
+
+/// A write another node sent the owner records where it was called and
+/// when, beside the revision or card it makes, and a card accepted later
+/// passes that on to the revision it lands as.
+#[test]
+fn a_write_sent_from_another_node_records_the_node_and_the_call_time() {
+    let f = Fixture::new();
+    let via = hoja::gates::Via {
+        node: "ab".repeat(32),
+        called_at: "2026-11-17T07:20:00.123Z".into(),
+    };
+    let forwarded = Actor::Agent("claude".into(), Some(via.clone()));
+    let item = applied(
+        create(
+            &f.store,
+            &forwarded,
+            "status-report",
+            "item",
+            json!({"text": "Queued", "status": "done", "refs": ["!3"]}),
+        )
+        .unwrap(),
+    );
+    let revisions = f.store.revisions("record", &item.id).unwrap();
+    assert_eq!(revisions[0].via.as_ref(), Some(&via));
+    assert_eq!(revisions[0].agent.as_deref(), Some("claude"));
+
+    // A resume bullet is the person's to write first: the agent's create is
+    // refused, but a suggestion to the person's record is a card.
+    let bullet = applied(
+        create(
+            &f.store,
+            &Actor::Person,
+            "resume",
+            "bullet",
+            json!({"text": "Mine"}),
+        )
+        .unwrap(),
+    );
+    let card = match f
+        .store
+        .update_record(
+            &forwarded,
+            &bullet.id,
+            UpdateRecord {
+                version: bullet.version,
+                fields: obj(json!({"text": "Better"})),
+                note: String::new(),
+            },
+        )
+        .unwrap()
+    {
+        Outcome::AwaitingPerson { approval_id } => approval_id,
+        Outcome::Applied { .. } => panic!("expected a card"),
+    };
+    assert_eq!(f.store.approval(&card).unwrap().via.as_ref(), Some(&via));
+    f.store
+        .decide(
+            &Actor::Person,
+            &card,
+            Decide {
+                decision: Decision::Accept,
+                reason: None,
+                payload: None,
+            },
+        )
+        .unwrap();
+    let revisions = f.store.revisions("record", &bullet.id).unwrap();
+    assert_eq!(revisions[0].author, Author::AgentAccepted);
+    assert_eq!(revisions[0].via.as_ref(), Some(&via));
+    assert!(revisions[1].via.is_none(), "the person's own create");
 }

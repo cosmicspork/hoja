@@ -188,7 +188,7 @@ fn agent_edit(f: &Fixture, agent: &str, text: &str) -> (String, String) {
     let outcome = f
         .store
         .update_record(
-            &Actor::Agent(agent.into()),
+            &Actor::agent(agent),
             &record.id,
             UpdateRecord {
                 version: record.version,
@@ -565,7 +565,7 @@ async fn a_card_decided_here_before_withdrawing_existed_is_withdrawn_on_upgrade(
     person_decides(&f, &card, Decision::Accept, None);
 
     // The database as the previous release left it: schema version 3, with
-    // no `closed_at` on its links.
+    // no `closed_at` on its links (nor the later provenance columns).
     let Fixture {
         _dir,
         store,
@@ -575,8 +575,13 @@ async fn a_card_decided_here_before_withdrawing_existed_is_withdrawn_on_upgrade(
     drop(store);
     let path = _dir.path().join("hoja.sqlite3");
     let old = rusqlite::Connection::open(&path).unwrap();
-    old.execute_batch("ALTER TABLE node_cards DROP COLUMN closed_at; PRAGMA user_version=3;")
-        .unwrap();
+    old.execute_batch(
+        "ALTER TABLE node_cards DROP COLUMN closed_at;
+         ALTER TABLE revisions DROP COLUMN via_node; ALTER TABLE revisions DROP COLUMN called_at;
+         ALTER TABLE approvals DROP COLUMN via_node; ALTER TABLE approvals DROP COLUMN called_at;
+         PRAGMA user_version=3;",
+    )
+    .unwrap();
     drop(old);
 
     let store = Store::init(&path).unwrap();

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { FieldConfig, HojaRecord, SectionConfig } from './api';
-import { collapse, eligible, included, fieldChanges, fromForm, href, lineDiff, move, parseRoute, patch, toForm, valueDiff, wordDiff } from './views';
+import { collapse, eligible, included, fieldChanges, fromForm, href, lineDiff, move, parseRoute, patch, toForm, valueDiff, viaText, wordDiff } from './views';
 
 const text: FieldConfig = { type: 'text', required: false, person_only: false };
 const tags: FieldConfig = { type: 'tags', required: false, person_only: false };
@@ -119,4 +119,14 @@ test('included sorts every eligible record by its sort field, missing last', () 
   ];
   expect(included(records, section, 't').map(r => r.id)).toEqual(['3', '1', '2', '5']);
   expect(included(records, { ...section, sort: undefined }, 't').map(r => r.id)).toEqual(['1', '2', '3', '5']);
+});
+
+describe('calls sent from another node', () => {
+  test('name the node briefly, and nothing for a call made here', () => {
+    const text = viaText({ node: 'cd'.repeat(32), called_at: '2026-11-17T07:20:00.123Z' });
+    expect(text.startsWith('sent from node cdcdcdcd, called ')).toBe(true);
+    expect(text).not.toContain('cd'.repeat(5));
+    expect(viaText(null)).toBe('');
+    expect(viaText(undefined)).toBe('');
+  });
 });

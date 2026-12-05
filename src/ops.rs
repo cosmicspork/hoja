@@ -51,6 +51,12 @@ pub struct Op {
     /// Changes something. Tracon shows it as the tool's hint; hoja's own
     /// gates decide what an agent's write does.
     pub writes: bool,
+    /// How a Tracon node that holds only a read copy of hoja's data answers
+    /// the tool (the manifest's per-tool `replica`): `read` from its copy,
+    /// `queue` by sending it to the owner and holding it while the owner is
+    /// away, `owner` by sending it to the owner and refusing it while the
+    /// owner is away. `tracon-plugin.toml` says why each is what it is.
+    pub replica: &'static str,
     pub description: &'static str,
     /// The schema of the rest of the input: the query of a GET, the body of
     /// a POST.
@@ -74,12 +80,13 @@ fn drop_null_default(schema: &mut schemars::Schema) {
 }
 
 macro_rules! op {
-    ($name:literal, $verb:ident $path:literal, $input:ty, $writes:literal, $description:literal) => {
+    ($name:literal, $verb:ident $path:literal, $input:ty, $writes:literal, $replica:literal, $description:literal) => {
         Op {
             name: $name,
             verb: Verb::$verb,
             path: $path,
             writes: $writes,
+            replica: $replica,
             description: $description,
             input: schema::<$input>,
         }
@@ -92,6 +99,7 @@ pub const OPS: &[Op] = &[
         Get "/types",
         Empty,
         false,
+        "read",
         "List the accepted document types: their record kinds, fields, which fields only the \
          person may write, sections and lints. Read this before writing records or documents."
     ),
@@ -100,6 +108,7 @@ pub const OPS: &[Op] = &[
         Get "/records",
         ListRecords,
         false,
+        "read",
         "List records, optionally of one type and kind."
     ),
     op!(
@@ -107,6 +116,7 @@ pub const OPS: &[Op] = &[
         Get "/records/{id}",
         Empty,
         false,
+        "read",
         "Read a record and its revisions: who changed what, and when. Its version is what \
          record_edit needs."
     ),
@@ -115,6 +125,7 @@ pub const OPS: &[Op] = &[
         Post "/records",
         CreateRecord,
         true,
+        "queue",
         "Create a record. Where the type lets agents write directly it is created at once \
          (state applied); otherwise it becomes a card the person accepts or rejects (state \
          awaiting_person, with an approval_id for card_status). A kind with a \
@@ -126,6 +137,7 @@ pub const OPS: &[Op] = &[
         Post "/records/{id}",
         UpdateRecord,
         true,
+        "owner",
         "Change fields of a record you read at `version`. Applied at once where the type \
          allows it; otherwise a card for the person, which goes stale if the record moves \
          before they decide. Fields only the person may write are refused."
@@ -135,6 +147,7 @@ pub const OPS: &[Op] = &[
         Get "/documents",
         ListDocuments,
         false,
+        "read",
         "List documents, optionally of one type."
     ),
     op!(
@@ -142,6 +155,7 @@ pub const OPS: &[Op] = &[
         Get "/documents/{id}",
         Empty,
         false,
+        "read",
         "Read a document as it resolves: its fields and selected records, the content hash, \
          lint findings (and whether any block approval) and the exports its type offers."
     ),
@@ -150,6 +164,7 @@ pub const OPS: &[Op] = &[
         Post "/documents",
         CreateDocument,
         true,
+        "owner",
         "Create a document. Applied at once or held as a card for the person, as the type says."
     ),
     op!(
@@ -157,6 +172,7 @@ pub const OPS: &[Op] = &[
         Post "/documents/{id}",
         UpdateDocument,
         true,
+        "owner",
         "Change a document's title or fields, against the `version` you read. Applied at once \
          or held as a card for the person, as the type says."
     ),
@@ -165,6 +181,7 @@ pub const OPS: &[Op] = &[
         Post "/documents/{id}/sections/{section}",
         SelectSection,
         true,
+        "owner",
         "Set a section's records, in order, against the document `version` you read. Records \
          left out are omitted."
     ),
@@ -173,6 +190,7 @@ pub const OPS: &[Op] = &[
         Post "/documents/{id}/build",
         BuildDocument,
         true,
+        "owner",
         "Render a document into the workspace's out/ directory and return the path. A draft \
          is named as a draft; only the person approves."
     ),
@@ -181,6 +199,7 @@ pub const OPS: &[Op] = &[
         Get "/approvals/{approval_id}",
         CardStatus,
         false,
+        "owner",
         "Wait up to `wait` seconds (at most 45) for the person to decide a card. \
          still_waiting means call again with the same id; accepted, rejected and \
          changes_requested carry the person's reason, and stale means the target moved \
@@ -293,6 +312,9 @@ fn input<T: DeserializeOwned>(rest: Map<String, Value>) -> Result<T, Response> {
 /// query or body, in one object. The answer is the agent API's, status and
 /// all.
 pub async fn run(app: &App, actor: Actor, op: &Op, args: Value) -> Response {
+    if op.writes && app.store.read_only() {
+        return http::read_only();
+    }
     let (params, rest) = match op.split(args) {
         Ok(split) => split,
         Err(message) => return http::error(StatusCode::BAD_REQUEST, "invalid_request", &message),

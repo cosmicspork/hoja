@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Revision } from './lib/api';
-  import { authorText, display, when } from './lib/views';
+  import { authorText, display, viaText, when } from './lib/views';
 
   let { revisions }: { revisions: Revision[] } = $props();
 
@@ -30,6 +30,7 @@
         <span>{changeText(revision)}</span>
         {#if changed(index).length}<span class="muted">({changed(index).join(', ')})</span>{/if}
         {#if revision.edited}<span class="badge">edited before accepting</span>{/if}
+        {#if revision.via}<span class="muted" title={revision.via.node}>({viaText(revision.via)})</span>{/if}
         <span class="muted right">v{revision.version} · {when(revision.created_at)}</span>
       </li>
     {/each}

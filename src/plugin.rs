@@ -27,6 +27,14 @@
 //!
 //! The node starts hoja with an empty environment (no `HOME`, no `PATH`), so
 //! everything else comes from `<data>/plugin.toml`.
+//!
+//! Replicated data (Tracon 0.69, `replica = "snapshot"` in the manifest):
+//! one node of the channel owns hoja's data and runs `hoja export` to copy
+//! it to the others, which start hoja with `--read-only` and `--data`
+//! naming that copy. A read-only instance opens the copy without writing to
+//! it, answers reads and serves the page as usual, refuses every write
+//! (tool, page or `agent_listen`) with `read_only`, and never calls the node
+//! about cards: the owner raises, settles and withdraws them.
 
 use std::net::SocketAddr;
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
@@ -83,6 +91,8 @@ pub struct PluginConfig {
     /// Default: the data directory itself. Relative paths are from it.
     pub workspace: Option<PathBuf>,
     /// The Typst compiler. Default: the first of [`TYPST_CANDIDATES`] found.
+    /// Without one, PDFs fail with `typst_missing`; Markdown and HTML still
+    /// build.
     pub typst: Option<PathBuf>,
     /// A loopback address to serve the agent API on, for the hoja CLI.
     /// Default: none, so agents reach this instance only through its tools.
@@ -331,7 +341,16 @@ impl Host for Plugin {
             caller.session.as_deref().unwrap_or("-"),
             caller.channel
         );
-        let args = arguments.cloned().unwrap_or(Value::Null);
+        let mut args = arguments.cloned().unwrap_or(Value::Null);
+        if caller.node.is_some() {
+            eprintln!(
+                "hoja: tool {} sent from node {} (called at {} ms)",
+                op.name,
+                caller.node.as_deref().unwrap_or("-"),
+                caller.called_ms.unwrap_or_default()
+            );
+            forwarded_wait(op, &mut args);
+        }
         let (status, body) = ops::answer(ops::run(&self.app, caller.agent(), op, args).await).await;
         if op.writes && status.is_success() {
             self.relay(&body, meta.and_then(|m| m.get("tracon"))).await;
@@ -349,7 +368,9 @@ impl Host for Plugin {
             .ok_or_else(|| RpcError::new(-32602, format!("hoja has no tool {name}")))?;
         let meta = params.get("_meta").filter(|m| !m.is_null());
         self.check(op.name, params.get("arguments"), meta, true)?;
-        let body = if op.writes {
+        let body = if op.writes && self.app.store.read_only() {
+            http::READ_ONLY_MESSAGE
+        } else if op.writes {
             "hoja decides this write under its own gates when it runs: where the document \
              type lets this agent write directly it lands as a revision attributed to the \
              agent; otherwise it becomes a card for the person, raised in Tracon's queue \
@@ -364,6 +385,22 @@ impl Host for Plugin {
             "body": body,
             "token": null,
         }))
+    }
+}
+
+/// The longest `card_status` waits on a call another node sent here: that
+/// node waits 25 seconds for the owner's answer, so the answer must come
+/// first. The agent asks again on `still_waiting`, as it always does.
+pub const FORWARDED_WAIT: u64 = 20;
+
+fn forwarded_wait(op: &ops::Op, args: &mut Value) {
+    if op.name != "card_status" {
+        return;
+    }
+    if let Some(wait) = args.get_mut("wait")
+        && wait.as_u64().is_some_and(|w| w > FORWARDED_WAIT)
+    {
+        *wait = json!(FORWARDED_WAIT);
     }
 }
 
@@ -392,10 +429,11 @@ pub fn router(app: App, auth: Arc<Auth>, node: Option<Arc<NodeSocket>>) -> Route
     };
     http::person_api()
         .into_router()
-        .with_state(app)
+        .with_state(app.clone())
         .route("/", post(serve_mcp).with_state(plugin))
         .fallback(http::not_found)
         .layer(DefaultBodyLimit::max(http::BODY_LIMIT))
+        .layer(middleware::from_fn_with_state(app, http::refuse_writes))
         .layer(middleware::from_fn_with_state(auth, guard))
 }
 
@@ -428,18 +466,62 @@ async fn signalled() {
     }
 }
 
+/// How the node starts this instance.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// This node owns hoja's data on the channel, or the plugin is not
+    /// replicated: the data is hoja's own to change.
+    #[default]
+    Owner,
+    /// `--read-only`: `--data` is a read copy of data another node owns.
+    ReadOnly,
+}
+
+/// Open the workspace and its store as `mode` says. The owner's workspace
+/// is `plugin.toml`'s `workspace`, or the data directory itself. A read
+/// copy is always the data directory: it is laid out as a workspace
+/// (`hoja export`), and `workspace` there is ignored.
+pub fn open(data: &Path, config: &PluginConfig, mode: Mode) -> Result<(Workspace, Store)> {
+    match mode {
+        Mode::Owner => {
+            let workspace = Workspace::open(&config.workspace(data))?;
+            let store = Store::init(&workspace.database())?;
+            Ok((workspace, store))
+        }
+        Mode::ReadOnly => {
+            if config.workspace.is_some() {
+                eprintln!(
+                    "hoja: ignoring workspace in plugin.toml: a read copy is served from --data"
+                );
+            }
+            let workspace = Workspace::open(data)?;
+            let store = Store::open_read_only(&workspace.database())
+                .context("opening the read copy of hoja's data")?;
+            Ok((workspace, store))
+        }
+    }
+}
+
 /// Serve as a plugin. `node_socket` is the node's socket for calls back to
-/// it, which the node passes when the manifest names `node_methods`.
-pub async fn serve(socket: &Path, data: &Path, node_socket: Option<&Path>) -> Result<()> {
+/// it, which the node passes when the manifest names `node_methods`; a
+/// read-only instance never uses it.
+pub async fn serve(
+    socket: &Path,
+    data: &Path,
+    node_socket: Option<&Path>,
+    mode: Mode,
+) -> Result<()> {
     let auth = Arc::new(auth(|k| std::env::var(k).ok()).map_err(anyhow::Error::msg)?);
     // `auth` checked the token is set; the node socket takes it as it is.
-    let node = node_socket.map(|path| {
+    // Cards are the owner's to raise, settle and withdraw, so a read copy
+    // leaves the node socket alone.
+    let node = node_socket.filter(|_| mode == Mode::Owner).map(|path| {
         let token = std::env::var("TRACON_PLUGIN_TOKEN").unwrap_or_default();
         NodeSocket::new(path, token)
     });
     let config = PluginConfig::load(data)?;
-    let workspace = Workspace::open(&config.workspace(data))?;
-    let store = Arc::new(Store::init(&workspace.database())?);
+    let (workspace, store) = open(data, &config, mode)?;
+    let store = Arc::new(store);
     let typst = match find_typst(config.typst.as_deref(), &TYPST_CANDIDATES) {
         Some(path) => {
             if !path.is_file() {
@@ -453,7 +535,7 @@ pub async fn serve(socket: &Path, data: &Path, node_socket: Option<&Path>) -> Re
         None => {
             eprintln!(
                 "hoja: no Typst compiler found (looked in {}); PDFs will fail until \
-                 plugin.toml names one as `typst`",
+                 plugin.toml names one as `typst`. Markdown and HTML build without it",
                 TYPST_CANDIDATES.join(", ")
             );
             PathBuf::from("typst")
@@ -486,11 +568,21 @@ pub async fn serve(socket: &Path, data: &Path, node_socket: Option<&Path>) -> Re
     };
     let listener = bind_socket(socket)?;
     eprintln!(
-        "hoja: plugin on {} ({})",
+        "hoja: plugin on {} ({}{})",
         socket.display(),
-        app.workspace.root.display()
+        app.workspace.root.display(),
+        if mode == Mode::ReadOnly {
+            ", a read copy: writes are refused"
+        } else {
+            ""
+        }
     );
     match &node {
+        None if mode == Mode::ReadOnly => {
+            eprintln!(
+                "hoja: read copy; cards are raised and settled by the node that owns the data"
+            )
+        }
         Some(node) => {
             eprintln!(
                 "hoja: raising tool calls' cards in Tracon's queue through {}",
@@ -547,6 +639,22 @@ mod tests {
             find_typst(Some(configured), &candidates),
             Some(configured.to_path_buf())
         );
+    }
+
+    /// The node that sent a call waits 25 seconds for the owner's answer,
+    /// so a card_status from another node waits less than that here.
+    #[test]
+    fn card_status_sent_from_another_node_waits_less_than_its_sender() {
+        let card_status = ops::find("card_status").unwrap();
+        let mut args = json!({"approval_id": "a", "wait": 45});
+        forwarded_wait(card_status, &mut args);
+        assert_eq!(args["wait"], FORWARDED_WAIT);
+        let mut args = json!({"approval_id": "a", "wait": 5});
+        forwarded_wait(card_status, &mut args);
+        assert_eq!(args["wait"], 5);
+        let mut args = json!({"id": "r", "version": 45, "wait": 45});
+        forwarded_wait(ops::find("record_edit").unwrap(), &mut args);
+        assert_eq!(args["wait"], 45);
     }
 
     #[test]

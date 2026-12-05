@@ -96,6 +96,7 @@ The node starts it with an empty environment, so it is configured by an optional
 workspace = "/home/you/hoja"
 # The Typst compiler. Default: the first of /home/linuxbrew/.linuxbrew/bin/typst,
 # /opt/homebrew/bin/typst, /usr/local/bin/typst and /usr/bin/typst that exists.
+# Without one, a PDF fails with `typst_missing`; Markdown and HTML still build.
 typst = "/usr/bin/typst"
 # Serve the agent API on this loopback address, for the hoja CLI. Default: off.
 agent_listen = "127.0.0.1:4520"
@@ -104,6 +105,43 @@ agent_listen = "127.0.0.1:4520"
 Pointing `workspace` at an existing workspace, such as `~/hoja`, keeps its data in place. Stop the standalone server first (`systemctl --user stop hoja.socket hoja.service`), since `agent_listen` on 4520 would collide with it and two servers shouldn't share one database.
 
 The socket's HTTP API is the operator's alone, so it refuses `/api/agent/*`; agents use the tools. With `agent_listen` set, the CLI and `hoja mcp` also work against that port (`HOJA_URL` if it isn't 4520) with the same agent checks as standalone; it serves nothing else. Inside Tracon the page is framed and may not display PDF previews; each preview has a download link.
+
+### Replicated data
+
+With Tracon 0.69 or later, hoja's data on a channel lives on one node, the owner, and every other node holding the channel keeps a read copy and sends writes to the owner (`replica = "snapshot"` in the manifest). The owner is named in Tracon's Settings › Channels › Plugins; hoja runs the same way on either side.
+
+**The copy.** A few seconds after a write tool's call settles, and every ten minutes, the owner's node runs `hoja export --data <dir> --out <empty dir>` and sends what it writes to the other nodes. The export holds:
+
+- `hoja.sqlite3`, a consistent copy of the database taken with `VACUUM INTO`, so it can run while `serve` does. It is migrated to this build's schema and left as one file, with no `-wal` or `-shm`. The accepted types and templates are in it.
+- `hoja.toml`, `types/`, `templates/`, `samples/` and `fonts/` as they are on disk, so the Types page, template previews and PDFs work from the copy.
+
+It leaves out `out/` (rendered exports, which a build makes again), `plugin.toml` (the node's own settings), SQLite's sidecar files, dot files, links and anything else in the workspace, such as a `.git`. It copies the effective workspace: `plugin.toml`'s `workspace` when it names one, else the data directory. It fails, rather than sending part of the data, if the copy would pass the 64 MiB a node sends. Its last line of output is `{"schema": N}`, the database's schema version, which the manifest declares as `data_schema`; a node running an older hoja waits for an update before serving a newer copy. `hoja export` works outside Tracon too, as a backup taken while the server runs.
+
+**Read copies.** On the other nodes Tracon starts `hoja serve --read-only` with `--data` naming the copy, and nothing else: no `plugin.toml` and no workspace. hoja reads the database into memory (migrating an older copy there, never on disk) and writes nothing to the directory. Reads and the page work as usual, with a banner saying the page is a read copy. Every write is refused with `read_only`, whichever way it comes: a tool call, the page's API or the CLI on `agent_listen`. A read copy never raises, polls, settles or withdraws a card in Tracon's queue, even when started with a node socket: cards are the owner's.
+
+**What a call does off the owner.** Each tool declares it in the manifest as `replica`:
+
+| Tool | Off the owner | Why |
+|---|---|---|
+| `types`, `records`, `record_show`, `documents`, `document_show` | answered from the copy | reads |
+| `record_create` | sent to the owner, queued while it is away | a new record has no version to go stale, and logging a status item or a RAID entry can wait; Tracon's `plugin_write_status` reports what became of it |
+| `record_edit`, `document_edit`, `document_select` | sent to the owner, refused while it is away | each is checked against the version the agent read, and the agent acts on the answer (applied, a card, or a conflict) |
+| `document_create` | sent to the owner, refused while it is away | the agent goes on to select and edit the new document by its id |
+| `document_build` | sent to the owner, refused while it is away | the agent wants the export now; the file is written on the owner |
+| `card_status` | sent to the owner, refused while it is away | cards are decided on the owner, and the copy can trail a decision by minutes; a call from another node waits at most 20 seconds, inside the 25 the sending node waits |
+
+The copy can trail the owner. Tool writes reach the other nodes within seconds, but a change made in hoja's page on the owner, or a card settled from Tracon's queue, waits for the ten-minute export. A `record_edit` against a version read from a stale copy answers `conflict`.
+
+**Where a write came from.** A write another node sent carries that node and the time of the call in its signed context (`caller.node`, `caller.called_ms`). hoja records both on the revision, and on any card the write opens, as `via: {"node", "called_at"}`; a card accepted later passes it on to the revision it lands as. The page's history and approvals show it.
+
+**Where the data is, and moving it.** The owner's data is its workspace as before: `plugin.toml`'s `workspace` if set, else the data directory. A node that takes the data over, by a move in Settings › Channels › Plugins, unpacks the last snapshot as its own data directory, replacing what was there, `plugin.toml` included, and hoja serves it with the data directory as the workspace. So:
+
+1. First name as owner the node that already holds the data. Naming another node instead would start it with an empty workspace, and the existing data would sit unused. A node keeping its data in a workspace elsewhere, such as `~/hoja`, can stay as it is: the export follows `workspace`.
+2. To put the data on another node, move it from there. On the new owner, do not set `workspace`: the data directory holds the data. Add a `plugin.toml` only for `typst` or `agent_listen`.
+3. Once the data has moved, the old node's workspace (`~/hoja`) is no longer read or written. Keep it as a backup or delete it; don't point a node at it again, since it no longer has the latest data. If the data moves back, it comes back into the data directory, without the old `plugin.toml`.
+4. A node without Typst, such as the homelab node image, can own the data: a PDF build fails with `typst_missing` and says so, and Markdown and HTML builds and the page work. Name a compiler with `typst` in `plugin.toml` to add PDFs.
+
+Links between hoja's cards and the old owner's Tracon queue don't carry over: the new owner's node doesn't know them, so those cards wait in hoja's page.
 
 ## Workspaces
 
@@ -119,7 +157,7 @@ hoja.sqlite3       the source of truth (created on first run, mode 0600)
 out/               exports
 ```
 
-Keep separate workspaces for separate contexts, such as career records and work reports, so they never share a database. Back up `hoja.sqlite3` with its `-wal` and `-shm` files while the server is stopped.
+Keep separate workspaces for separate contexts, such as career records and work reports, so they never share a database. Back up `hoja.sqlite3` with its `-wal` and `-shm` files while the server is stopped, or take a consistent copy while it runs with `hoja export --data <workspace> --out <empty dir>` (see [Replicated data](#replicated-data)).
 
 ### Type files
 
@@ -224,7 +262,7 @@ bun run --cwd spa check
 bun run --cwd spa test
 ```
 
-`bun run --cwd spa dev` serves the UI with hot reload and proxies `/api` to a `hoja serve` on port 4520. Plugin mode is in `src/plugin.rs` and the signed-context check in `src/contract.rs`; `tests/plugin.rs` runs the built binary as a node would. Gates live in `src/gates.rs` and are enforced in `src/store.rs`; type parsing and value normalization are in `src/config.rs`; lints in `src/lint.rs`; rendering in `src/render.rs`; the template gate in `src/templates.rs`; Markdown in `src/markdown.rs`; the provenance view in `src/provenance.rs`. The HTTP tests in `tests/http.rs` render real PDFs, including every example template from its samples and from placeholders, when `typst` is on `PATH`.
+`bun run --cwd spa dev` serves the UI with hot reload and proxies `/api` to a `hoja serve` on port 4520. Plugin mode, including `--read-only`, is in `src/plugin.rs`, `hoja export` in `src/export.rs`, and the signed-context check in `src/contract.rs`; `tests/plugin.rs` runs the built binary as a node would. Gates live in `src/gates.rs` and are enforced in `src/store.rs`; type parsing and value normalization are in `src/config.rs`; lints in `src/lint.rs`; rendering in `src/render.rs`; the template gate in `src/templates.rs`; Markdown in `src/markdown.rs`; the provenance view in `src/provenance.rs`. The HTTP tests in `tests/http.rs` render real PDFs, including every example template from its samples and from placeholders, when `typst` is on `PATH`.
 
 ## Releases
 

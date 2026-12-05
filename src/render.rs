@@ -475,6 +475,8 @@ pub enum RenderError {
     NoTemplate,
     /// Typst ran and refused; its diagnostics, verbatim.
     Compile(String),
+    /// There is no Typst compiler to run. Only PDFs need one.
+    NoTypst(String),
     Io(String),
 }
 
@@ -483,6 +485,12 @@ impl std::fmt::Display for RenderError {
         match self {
             Self::NoTemplate => f.write_str("this type has no template, so it has no PDF"),
             Self::Compile(message) => write!(f, "Typst could not compile the template:\n{message}"),
+            Self::NoTypst(binary) => write!(
+                f,
+                "PDFs need the Typst compiler, and {binary} is not on this machine. Install it, \
+                 or name it with --typst (hoja serve) or `typst` in <data>/plugin.toml (as a \
+                 Tracon plugin). Markdown and HTML build without it."
+            ),
             Self::Io(message) => f.write_str(message),
         }
     }
@@ -533,13 +541,11 @@ impl Typst {
             .await
             .map_err(|_| RenderError::Compile("timed out after 60 seconds".into()))?
             .map_err(|e| {
-                let hint = if e.kind() == std::io::ErrorKind::NotFound {
-                    ". PDFs need the Typst compiler: install it, or name it with \
-                     --typst (hoja serve) or `typst` in <data>/plugin.toml (as a Tracon plugin)"
+                if e.kind() == std::io::ErrorKind::NotFound {
+                    RenderError::NoTypst(self.binary.display().to_string())
                 } else {
-                    ""
-                };
-                RenderError::Io(format!("running {}: {e}{hint}", self.binary.display()))
+                    RenderError::Io(format!("running {}: {e}", self.binary.display()))
+                }
             })?;
         if !run.status.success() {
             let stderr = String::from_utf8_lossy(&run.stderr);

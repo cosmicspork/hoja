@@ -80,6 +80,9 @@
     {#if loadError}
       <Banner tone="crit" role="alert">{loadError}</Banner>
     {/if}
+    {#if app?.read_only}
+      <Banner tone="info" role="status" detail="changes are made in hoja's page on the node that owns the data">A read copy of data another Tracon node owns</Banner>
+    {/if}
     {#if !app}
       {#if !loadError}<Empty loading>Loading…</Empty>{/if}
     {:else if route.view === 'documents'}

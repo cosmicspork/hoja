@@ -296,7 +296,7 @@ async fn each_route_and_its_tool_give_the_same_answer() {
         let app = app.clone();
         let op = ops::find(name).unwrap();
         async move {
-            let response = ops::run(&app, Actor::Agent("claude".into()), op, args).await;
+            let response = ops::run(&app, Actor::agent("claude"), op, args).await;
             let (status, body) = ops::answer(response).await;
             (status.as_u16(), body)
         }
