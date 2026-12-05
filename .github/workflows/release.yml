@@ -4,8 +4,10 @@ name: release
 # from the conventional-commit history. Merging that PR tags vX.Y.Z and creates
 # the GitHub release; the jobs below then build the Tracon plugin archive for
 # each target the plugin contract names and attach them, with checksums.txt, to
-# that release. Each archive holds tracon-plugin.toml, bin/hoja and ui/ (the
-# built page, which the node serves itself).
+# that release. Each archive holds tracon-plugin.toml, bin/hoja, ui/ (the
+# built page, which the node serves itself) and bin/typst, an official Typst
+# release with its LICENSE and NOTICE beside it as bin/typst-LICENSE and
+# bin/typst-NOTICE, so a node needs no Typst of its own to build PDFs.
 on:
   push:
     branches: [main]
@@ -19,6 +21,13 @@ on:
 
 permissions:
   contents: read
+
+env:
+  # The Typst release each archive ships. Bumping it means replacing every
+  # typst_sha256 in the build matrix with the new release's digests; the
+  # digests live here rather than being fetched beside the download, so a
+  # changed asset fails the build. ci.yml tests against the same version.
+  TYPST_VERSION: 0.15.1
 
 jobs:
   release-please:
@@ -79,14 +88,23 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
+        # typst_target is the Typst asset shipped with each build: the static
+        # musl one on Linux, which runs on any distribution (or none, as in a
+        # distroless image) of that architecture.
         include:
           - target: x86_64-unknown-linux-gnu
             runner: ubuntu-24.04
+            typst_target: x86_64-unknown-linux-musl
+            typst_sha256: a6d077d0a95eed5a2eba715b2dae06be954f624ccbf85758a03f389ded33118c
           - target: aarch64-unknown-linux-gnu
             runner: ubuntu-24.04
             linker: aarch64-linux-gnu-gcc
+            typst_target: aarch64-unknown-linux-musl
+            typst_sha256: 5aa8d74a3d906e60ea12a66ac2f37f8eef1b14cbad7182a745e393a10c23dcee
           - target: aarch64-apple-darwin
             runner: macos-15
+            typst_target: aarch64-apple-darwin
+            typst_sha256: 48f62ed034aa3a7978309579ac6ca00045e2ef0da73114e8af27cfd8e74dc05a
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     env:
@@ -123,11 +141,28 @@ jobs:
           echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=$LINKER" >> "$GITHUB_ENV"
           echo "CC_aarch64_unknown_linux_gnu=$LINKER" >> "$GITHUB_ENV"
       - run: cargo build --release --locked --target "$TARGET"
+      - name: Fetch Typst
+        shell: bash
+        env:
+          TYPST_TARGET: ${{ matrix.typst_target }}
+          TYPST_SHA256: ${{ matrix.typst_sha256 }}
+        run: |
+          asset="typst-$TYPST_TARGET.tar.xz"
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o "$asset" \
+            "https://github.com/typst/typst/releases/download/v$TYPST_VERSION/$asset"
+          echo "$TYPST_SHA256  $asset" | shasum -a 256 -c -
+          tar -xJf "$asset"
+          test -x "typst-$TYPST_TARGET/typst"
+          echo "TYPST_DIR=$RUNNER_TEMP/typst-$TYPST_TARGET" >> "$GITHUB_ENV"
       - name: Package
         shell: bash
         run: |
           mkdir -p stage/bin dist
           cp "target/$TARGET/release/hoja" stage/bin/
+          cp "$TYPST_DIR/typst" stage/bin/typst
+          cp "$TYPST_DIR/LICENSE" stage/bin/typst-LICENSE
+          cp "$TYPST_DIR/NOTICE" stage/bin/typst-NOTICE
           cp tracon-plugin.toml stage/
           cp -R spa/dist stage/ui
           tar -czf "dist/hoja-$VERSION-$TARGET.tar.gz" -C stage tracon-plugin.toml bin ui

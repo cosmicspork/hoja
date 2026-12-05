@@ -73,7 +73,7 @@ The example has three types that work together:
 
 `HOJA_AGENT=claude hoja import examples/project/sample.jsonl` loads status items and RAID entries the way an agent would: the risk comes to you as a card. `samples/*.json` hold invented content for template previews.
 
-`--port` changes the port (default 4520), `--typst` (or `HOJA_TYPST`) picks the Typst binary, and `HOJA_WORKSPACE` can stand in for `--workspace`. Under systemd, `contrib/systemd/` has a socket-activated user service: hoja starts the first time its port is opened.
+`--port` changes the port (default 4520), `--typst` (or `HOJA_TYPST`) picks the Typst binary (default: a `typst` in the same directory as the `hoja` binary, else `typst` on `PATH`), and `HOJA_WORKSPACE` can stand in for `--workspace`. Under systemd, `contrib/systemd/` has a socket-activated user service: hoja starts the first time its port is opened.
 
 ## As a Tracon plugin
 
@@ -82,6 +82,8 @@ hoja also runs as a [Tracon](https://github.com/cosmicspork/tracon) plugin with 
 ```sh
 tracon plugin add cosmicspork/hoja
 ```
+
+The release archive ships the official static [Typst](https://github.com/typst/typst) build for its target as `bin/typst`, next to `bin/hoja`, with Typst's Apache-2.0 `LICENSE` and `NOTICE` as `bin/typst-LICENSE` and `bin/typst-NOTICE`. hoja runs that copy, so PDFs build on a node with no Typst installed, a distroless container included.
 
 The node starts `hoja serve --socket <path> --data <dir>` for each channel, serves hoja's page itself, and shows it in Tracon's **Plugins** section. The page's requests reach hoja through the node, each with a context the node signs for the operator; hoja serves its person API only to requests carrying a valid one, in place of the Origin check above. hoja takes no credentials and reaches no network.
 
@@ -94,7 +96,8 @@ The node starts it with an empty environment, so it is configured by an optional
 # hoja.toml, types/, templates/ and hoja.sqlite3. Use an absolute path
 # (there is no HOME to expand ~); a relative one is from the data directory.
 workspace = "/home/you/hoja"
-# The Typst compiler. Default: the first of /home/linuxbrew/.linuxbrew/bin/typst,
+# The Typst compiler. Default: the typst next to the hoja binary, which the
+# release archive ships; else the first of /home/linuxbrew/.linuxbrew/bin/typst,
 # /opt/homebrew/bin/typst, /usr/local/bin/typst and /usr/bin/typst that exists.
 # Without one, a PDF fails with `typst_missing`; Markdown and HTML still build.
 typst = "/usr/bin/typst"
@@ -139,7 +142,7 @@ The copy can trail the owner. Tool writes reach the other nodes within seconds, 
 1. First name as owner the node that already holds the data. Naming another node instead would start it with an empty workspace, and the existing data would sit unused. A node keeping its data in a workspace elsewhere, such as `~/hoja`, can stay as it is: the export follows `workspace`.
 2. To put the data on another node, move it from there. On the new owner, do not set `workspace`: the data directory holds the data. Add a `plugin.toml` only for `typst` or `agent_listen`.
 3. Once the data has moved, the old node's workspace (`~/hoja`) is no longer read or written. Keep it as a backup or delete it; don't point a node at it again, since it no longer has the latest data. If the data moves back, it comes back into the data directory, without the old `plugin.toml`.
-4. A node without Typst, such as the homelab node image, can own the data: a PDF build fails with `typst_missing` and says so, and Markdown and HTML builds and the page work. Name a compiler with `typst` in `plugin.toml` to add PDFs.
+4. A node with no Typst installed, such as the homelab node image, can own the data: hoja builds PDFs with the `typst` its release archive ships. A build without one (a hoja installed from an archive that predates it, or from source with no `typst` beside it) still works: a PDF build fails with `typst_missing` and says so, and Markdown and HTML builds and the page work. Name a compiler with `typst` in `plugin.toml` to add PDFs there.
 
 Links between hoja's cards and the old owner's Tracon queue don't carry over: the new owner's node doesn't know them, so those cards wait in hoja's page.
 
