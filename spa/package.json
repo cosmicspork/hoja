@@ -20,6 +20,6 @@
     "vite": "8.2.2"
   },
   "dependencies": {
-    "@tracon/ui": "https://github.com/cosmicspork/tracon/releases/download/v0.68.0/tracon-ui-0.68.0.tgz"
+    "@tracon/ui": "npm:@cosmicspork/tracon-ui@^0.71.1"
   }
 }
