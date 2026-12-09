@@ -21,3 +21,16 @@ updates:
     groups:
       cargo:
         patterns: ["*"]
+
+  # @tracon/ui only, installed from npm under an alias
+  # (npm:@cosmicspork/tracon-ui). Both names are allowed because the alias may
+  # be matched by either. The page's other dependencies stay where they are.
+  - package-ecosystem: bun
+    directory: /spa
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: chore(deps)
+    allow:
+      - dependency-name: "@tracon/ui"
+      - dependency-name: "@cosmicspork/tracon-ui"
