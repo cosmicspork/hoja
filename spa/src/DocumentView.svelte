@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Snippet } from 'svelte';
   import { Banner, Empty, Row, SideButton } from '@tracon/ui/svelte';
   import { onDestroy } from 'svelte';
   import FieldInput from './FieldInput.svelte';
@@ -7,7 +8,7 @@
   import { ApiError, api, message, type DocumentView, type Format, type HojaRecord, type SectionConfig, type TypeConfig } from './lib/api';
   import { eligible, formOf, href, included, move, patch, recordLabel, titleOf, when } from './lib/views';
 
-  let { id, config, configs, onchange }: { id: string; config: TypeConfig; configs: Record<string, TypeConfig>; onchange: () => void } = $props();
+  let { id, config, configs, onchange, nav }: { id: string; config: TypeConfig; configs: Record<string, TypeConfig>; onchange: () => void; nav?: Snippet } = $props();
 
   // The type a section's records come from, and its config.
   function sourceType(section: SectionConfig): string { return section.type ?? doc?.type ?? ''; }
@@ -128,17 +129,15 @@
 </script>
 
 {#if doc && view}
-  <header class="page-head">
-    <div>
-      <p class="eyebrow"><a href={href({ view: 'documents' })}>Documents</a> · {titleOf(doc.type, config)}</p>
-      <h1>{doc.title}</h1>
-      <div class="status-line">
-        {#if doc.approved}<span class="badge ok">approved {when(doc.approved_at)}</span>
-        {:else if doc.approved_at}<span class="badge warn">changed since you approved it {when(doc.approved_at)}</span>
-        {:else}<span class="badge">draft</span>{/if}
-        <span class="muted">v{doc.version}</span>
-      </div>
+  <div class="crumb"><a class="lnk" href={href({ view: 'documents' })}>Documents</a><span>{titleOf(doc.type, config)}</span></div>
+  <header class="phead">
+    <h1 class="h4">{doc.title} <b>v{doc.version}</b></h1>
+    <div class="status-line">
+      {#if doc.approved}<span class="badge ok">approved {when(doc.approved_at)}</span>
+      {:else if doc.approved_at}<span class="badge warn">changed since you approved it {when(doc.approved_at)}</span>
+      {:else}<span class="badge">draft</span>{/if}
     </div>
+    <span class="grow"></span>
     <div class="actions">
       <button class="btn p" onclick={approve} disabled={busy || doc.approved || view.blocking > 0 || fieldsDirty}
         title={view.blocking > 0 ? 'Fix the lint errors first' : fieldsDirty ? 'Save first' : ''}>Approve</button>
@@ -147,6 +146,7 @@
       {/each}
     </div>
   </header>
+  {@render nav?.()}
 
   {#if error}<Banner tone="crit" role="alert">{error}</Banner>{/if}
   {#if notice}<Banner tone="ok" role="status">{notice}</Banner>{/if}
@@ -168,8 +168,8 @@
         <h2>Document</h2>
         <div class="fields">
           <div class="field">
-            <label for="doc-title">Title <span class="required">*</span></label>
-            <input id="doc-title" bind:value={title} disabled={busy} />
+            <label class="lbl-caps flabel" for="doc-title">Title <span class="required">*</span></label>
+            <input class="input" id="doc-title" bind:value={title} disabled={busy} />
           </div>
           {#each Object.entries(config.document.fields) as [name, field] (name)}
             <FieldInput {name} {field} {config} {records} bind:value={form[name]} disabled={busy} />

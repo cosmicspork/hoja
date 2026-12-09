@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { FieldConfig, HojaRecord, SectionConfig } from './api';
-import { collapse, eligible, included, fieldChanges, fromForm, href, lineDiff, move, parseRoute, patch, toForm, valueDiff, viaText, wordDiff } from './views';
+import { age, collapse, kindGroups, sectionOf, eligible, included, fieldChanges, fromForm, href, lineDiff, move, parseRoute, patch, toForm, valueDiff, viaText, wordDiff } from './views';
 
 const text: FieldConfig = { type: 'text', required: false, person_only: false };
 const tags: FieldConfig = { type: 'tags', required: false, person_only: false };
@@ -128,5 +128,27 @@ describe('calls sent from another node', () => {
     expect(text).not.toContain('cd'.repeat(5));
     expect(viaText(null)).toBe('');
     expect(viaText(undefined)).toBe('');
+  });
+});
+
+describe('framed navigation', () => {
+  test('a document belongs to the Documents section', () => {
+    expect(sectionOf({ view: 'document', id: 'x' })).toBe('documents');
+    expect(sectionOf({ view: 'records', type: 't', kind: 'k' })).toBe('records');
+  });
+  test('the Records pick groups every kind under its accepted type, in order', () => {
+    const groups = kindGroups([
+      { name: 'raid_log', config: { kinds: { risk: { fields: {} }, issue: { fields: {} } } } as never },
+      { name: 'pending', config: null },
+      { name: 'empty', config: { kinds: {} } as never }
+    ]);
+    expect(groups.map(g => g.type)).toEqual(['raid_log']);
+    expect(groups[0].kinds.map(k => k.kind)).toEqual(['risk', 'issue']);
+  });
+  test('age reads as a short lead', () => {
+    const now = Date.parse('2026-03-14T12:00:00Z');
+    expect(age('2026-03-14T11:35:00Z', now)).toBe('25m');
+    expect(age('2026-03-10T12:00:00Z', now)).toBe('4d');
+    expect(age(null, now)).toBe('');
   });
 });

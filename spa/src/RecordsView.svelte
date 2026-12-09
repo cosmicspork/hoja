@@ -1,11 +1,14 @@
 <script lang="ts">
-  import { Banner, Empty, Row } from '@tracon/ui/svelte';
+  import { Banner, Empty } from '@tracon/ui/svelte';
+  import { ICON } from '@tracon/ui/icons';
+  import type { Snippet } from 'svelte';
   import FieldInput from './FieldInput.svelte';
   import Revisions from './Revisions.svelte';
   import { api, message, type HojaRecord, type Revision, type TypeConfig } from './lib/api';
-  import { authorText, filterRecords, formOf, href, lastReviewed, patch, recordLabel, titleOf, valueDiff, when } from './lib/views';
+  import { age, authorText, filterRecords, formOf, href, lastReviewed, patch, recordLabel, titleOf, valueDiff, when } from './lib/views';
 
-  let { typeName, kind, config, selectedId, onchange }: {
+  let { typeName, kind, config, selectedId, onchange, nav }: {
+    nav?: Snippet;
     typeName: string;
     kind: string;
     config: TypeConfig;
@@ -112,41 +115,42 @@
   $effect(() => { void kind; open(selectedId); });
 </script>
 
-<header class="page-head">
-  <div>
-    <p class="eyebrow">{titleOf(typeName, config)}</p>
-    <h1>{titleOf(kind, kindConfig)}</h1>
-  </div>
+<header class="phead">
+  <h1 class="h4">{titleOf(kind, kindConfig)} <b>{titleOf(typeName, config)} · {all.filter(r => r.kind === kind).length} records</b></h1>
+  <span class="grow"></span>
   <div class="actions">
     {#if kindConfig?.proposal_source}<span class="hint">Agents propose new {titleOf(kind, kindConfig).toLowerCase()} records as cards, citing their source in {titleOf(kindConfig.proposal_source, kindConfig.fields[kindConfig.proposal_source]).toLowerCase()}.</span>
     {:else if config.first_draft === 'human'}<span class="hint">First drafts are yours; agents can only suggest changes.</span>
     {:else if kindConfig?.agent_direct === false}<span class="hint">Agents' new and changed {titleOf(kind, kindConfig).toLowerCase()} records come to you as cards.</span>{/if}
-    <button class="btn" onclick={startNew}>New {titleOf(kind, kindConfig).toLowerCase()}</button>
+    <button class="btn p" onclick={startNew}>New {titleOf(kind, kindConfig).toLowerCase()}</button>
   </div>
 </header>
+{@render nav?.()}
 
 {#if error}<Banner tone="crit" role="alert">{error}</Banner>{/if}
 
 <div class="split">
   <section class="list-pane">
-    <input class="search" type="search" placeholder="Search" bind:value={query} />
+    <input class="input search" type="search" placeholder="Search" bind:value={query} />
     {#if records.length === 0}
       <Empty>No {titleOf(kind, kindConfig).toLowerCase()} records yet.</Empty>
     {/if}
     <ul class="record-list">
       {#each records as record (record.id)}
-        <li class:active={record.id === current?.id}>
-          <Row href={href({ view: 'records', type: typeName, kind, id: record.id })} gap={0}>
-            {#snippet lead()}<span class="bar" aria-hidden="true"></span>{/snippet}
+        <!-- The open record is tone-run, as the step in hand is on Tracon's pages. -->
+        <li>
+          <a class="qrow gutter {record.id === current?.id ? 'tone-run' : 'tone-none'}" href={href({ view: 'records', type: typeName, kind, id: record.id })} aria-current={record.id === current?.id ? 'true' : undefined}>
+            <span class="age" title={`Changed ${when(record.updated_at)}`}>{age(record.updated_at)}</span>
+            <span class="gi" aria-hidden="true">{ICON.read}</span>
             <span class="rec">
-              <span class="label">{recordLabel(config, record)}</span>
-              <span class="meta">
-                {#if record.reviewed}<span class="badge ok">reviewed</span>{/if}
+              <span class="ti label">{recordLabel(config, record)}</span>
+              <span class="qrow-meta">
+                {#if record.reviewed}<span class="chip solid ok">reviewed</span>{/if}
                 <span class="badge author {record.created_by?.author}">{authorText(record.created_by)}</span>
                 {#each (record.fields.tags as string[] | undefined) ?? [] as tag (tag)}<span class="tag">{tag}</span>{/each}
               </span>
             </span>
-          </Row>
+          </a>
         </li>
       {/each}
     </ul>

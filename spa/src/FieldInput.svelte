@@ -17,7 +17,7 @@
 </script>
 
 <div class="field" class:wide={field.type === 'text' || field.type === 'list'}>
-  <label for={id}>
+  <label class="lbl-caps flabel" for={id}>
     {titleOf(name, field)}
     {#if field.required}<span class="required" title="Required">*</span>{/if}
     {#if field.person_only}<span class="badge person" title="Agents can neither write nor suggest this field">yours only</span>{/if}
@@ -25,21 +25,21 @@
   {#if field.type === 'text'}
     <ProseEditor {id} bind:value {disabled} />
   {:else if field.type === 'tags' || field.type === 'list'}
-    <textarea {id} rows="3" bind:value {disabled} placeholder={field.type === 'tags' ? 'one per line or comma-separated' : 'one per line'}></textarea>
+    <textarea class="input" {id} rows="3" bind:value {disabled} placeholder={field.type === 'tags' ? 'one per line or comma-separated' : 'one per line'}></textarea>
   {:else if field.type === 'enum'}
-    <select {id} bind:value {disabled}>
+    <select class="select" {id} bind:value {disabled}>
       <option value="">(none)</option>
       {#each field.options ?? [] as option (option)}<option value={option}>{titleOf(option)}</option>{/each}
     </select>
   {:else if field.type === 'ref'}
-    <select {id} bind:value {disabled}>
+    <select class="select" {id} bind:value {disabled}>
       <option value="">(none)</option>
       {#each choices as record (record.id)}<option value={record.id}>{recordLabel(config, record)}</option>{/each}
     </select>
   {:else if field.type === 'bool'}
-    <input {id} type="checkbox" checked={value === true} onchange={e => value = e.currentTarget.checked} {disabled} />
+    <input class="ck" {id} type="checkbox" checked={value === true} onchange={e => value = e.currentTarget.checked} {disabled} />
   {:else}
-    <input {id} type="text" bind:value {disabled} placeholder={field.type === 'date' ? 'YYYY, YYYY-MM or YYYY-MM-DD' : ''} />
+    <input class="input{field.type === 'date' ? ' mono' : ''}" {id} type="text" bind:value {disabled} placeholder={field.type === 'date' ? 'YYYY, YYYY-MM or YYYY-MM-DD' : ''} />
   {/if}
   {#if field.help}<small>{field.help}</small>{/if}
 </div>

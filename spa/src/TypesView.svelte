@@ -1,10 +1,12 @@
 <script lang="ts">
+  import type { Snippet } from 'svelte';
   import { Banner } from '@tracon/ui/svelte';
   import { onDestroy } from 'svelte';
   import { api, message, type HojaDocument, type TemplateChange, type TemplateStatus, type TypeChange, type TypeStatus } from './lib/api';
   import { collapse, lineDiff, titleOf, when } from './lib/views';
 
-  let { types, typesError, templates, templatesError, onchange }: {
+  let { types, typesError, templates, templatesError, onchange, nav }: {
+    nav?: Snippet;
     types: TypeStatus[];
     typesError: string | null;
     templates: TemplateStatus[];
@@ -113,12 +115,10 @@
   onDestroy(clearPreview);
 </script>
 
-<header class="page-head">
-  <div>
-    <p class="eyebrow">types/*.toml and templates/</p>
-    <h1>Types</h1>
-  </div>
+<header class="phead">
+  <h1 class="h4">Types <b>types/*.toml and templates/</b></h1>
 </header>
+{@render nav?.()}
 
 <p class="hint">Type files and templates take effect only after you accept their exact contents here. Until then hoja keeps using the copies you accepted last. Accepting a template change returns every approved document it renders to draft.</p>
 {#if typesError}<Banner tone="crit" role="alert">{typesError}</Banner>{/if}
@@ -211,10 +211,10 @@
         <div class="form-head">
           <h3>Preview with this file</h3>
           <div class="actions">
-            <select aria-label="Type" bind:value={previewType} onchange={async () => { previewSource = ''; await loadPreviewDocs(); renderPreview(); }}>
+            <select class="select" aria-label="Type" bind:value={previewType} onchange={async () => { previewSource = ''; await loadPreviewDocs(); renderPreview(); }}>
               {#each previewTypes as name (name)}<option value={name}>{titleOf(name, types.find(x => x.name === name)?.config ?? undefined)}</option>{/each}
             </select>
-            <select aria-label="Data" bind:value={previewSource} onchange={renderPreview}>
+            <select class="select" aria-label="Data" bind:value={previewSource} onchange={renderPreview}>
               <option value="">Sample data</option>
               {#each previewDocs as d (d.id)}<option value={d.id}>{d.title}</option>{/each}
             </select>
