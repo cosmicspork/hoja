@@ -30,7 +30,7 @@
 </script>
 
 <div class="prose-editor" class:split={previewing}>
-  <textarea {id} {rows} value={text} oninput={e => value = e.currentTarget.value} {disabled} spellcheck="true"></textarea>
+  <textarea class="input" {id} {rows} value={text} oninput={e => value = e.currentTarget.value} {disabled} spellcheck="true"></textarea>
   {#if previewing}
     <div class="prose-preview" aria-live="polite">
       {#if previewError}<p class="error">{previewError}</p>{:else if html}{@html html}{:else}<p class="muted">Nothing to preview.</p>{/if}

@@ -299,3 +299,34 @@ export function valueDiff(before: Value | null | undefined, after: Value | null 
 export function lastReviewed<T extends { change: string; version: number; snapshot: { fields?: Fields; reviewed?: boolean } }>(revisions: T[]): T | null {
   return revisions.find(r => r.snapshot.reviewed === true) ?? null;
 }
+
+/** How long ago, as a queue row's lead says it: 5m, 3h, 2d, 6w. */
+export function age(iso: string | null | undefined, now = Date.now()): string {
+  const then = iso ? Date.parse(iso) : NaN;
+  if (Number.isNaN(then)) return '';
+  const minutes = Math.max(0, Math.floor((now - then) / 60_000));
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) return `${hours}h`;
+  const days = Math.floor(hours / 24);
+  return days < 14 ? `${days}d` : `${Math.floor(days / 7)}w`;
+}
+
+/** The four top-level sections a framed page's section nav offers. */
+export type Section = 'documents' | 'approvals' | 'records' | 'types';
+
+/** The section a route belongs to: a document is one of the Documents. */
+export function sectionOf(route: Route): Section {
+  return route.view === 'document' ? 'documents' : route.view;
+}
+
+/** Every record kind of every accepted type, grouped by type, for the Records pick. */
+export function kindGroups(types: { name: string; config: TypeConfig | null }[]): { type: string; title: string; kinds: { kind: string; title: string }[] }[] {
+  return types
+    .filter(t => t.config && Object.keys(t.config.kinds).length)
+    .map(t => ({
+      type: t.name,
+      title: titleOf(t.name, t.config!),
+      kinds: Object.entries(t.config!.kinds).map(([kind, k]) => ({ kind, title: titleOf(kind, k) }))
+    }));
+}

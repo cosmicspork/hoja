@@ -1,15 +1,18 @@
 <script lang="ts">
-  import { Banner, Empty, Toggle, WordDiff } from '@tracon/ui/svelte';
+  import { Banner, Empty, SectionHeader, Toggle, WordDiff } from '@tracon/ui/svelte';
+  import { ICON } from '@tracon/ui/icons';
+  import type { Snippet } from 'svelte';
   import { untrack } from 'svelte';
   import FieldInput from './FieldInput.svelte';
   import { api, message, type Approval, type FieldConfig, type HojaRecord, type TypeStatus, type Value } from './lib/api';
   import { mergeApprovals, pendingShown } from './lib/approvals';
-  import { fromForm, href, recordLabel, titleOf, toForm, valueDiff, viaText, when, type DiffPart } from './lib/views';
+  import { age, fromForm, href, recordLabel, titleOf, toForm, valueDiff, viaText, when, type DiffPart } from './lib/views';
 
   // `pending` is the count the app polls for the sidebar, and `polled`
   // changes on each of its polls: the list reloads when the count differs
   // from the cards shown, so it follows the store without a timer of its own.
-  let { types, onchange, pending: polledCount = null, polled = 0 }: {
+  let { types, onchange, pending: polledCount = null, polled = 0, nav }: {
+    nav?: Snippet;
     types: TypeStatus[];
     onchange: () => void;
     pending?: number | null;
@@ -169,16 +172,15 @@
   </table>
 {/snippet}
 
-<header class="page-head">
-  <div>
-    <p class="eyebrow">Cards from agents</p>
-    <h1>Approvals</h1>
-  </div>
+<header class="phead">
+  <h1 class="h4">Approvals <b>{pending.length} waiting on you · cards from agents</b></h1>
+  <span class="grow"></span>
   <div class="actions">
     <button class="lnk" onclick={load}>Reload</button>
     <Toggle checked={showDecided} title="Show decided" onchange={(v) => (showDecided = v)} />
   </div>
 </header>
+{@render nav?.()}
 
 {#if error}<Banner tone="crit" role="alert">{error}</Banner>{/if}
 
@@ -187,11 +189,15 @@
   {@const fields = fieldConfigs(approval)}
   {@const c = config(approval)}
   {@const elsewhere = gone.has(approval.id)}
-  <article class="card approval {approval.stale ? 'tone-dim' : 'tone-wait'}">
-    <div class="form-head">
-      <h2><span class="badge author agent">{approval.agent}</span> {actionText[approval.action]} {targetLabel(approval)}</h2>
-      <span class="muted">{titleOf(approval.type, c ?? undefined)} · {when(approval.created_at)}{#if approval.via} · <span title={approval.via.node}>{viaText(approval.via)}</span>{/if}</span>
-    </div>
+  <!-- Tracon's queue row: amber while it waits on you, quiet once stale. The
+       answers sit in the fixed slots Home's decision cards use (open, no,
+       yes), so Reject and Accept line up down the list. -->
+  <article class="qrow gutter on-s1 approval {approval.stale ? 'tone-dim' : 'tone-wait'}">
+    <span class="age" title={when(approval.created_at)}>{age(approval.created_at)}</span>
+    <span class="gi" aria-hidden="true">{approval.action.startsWith('document') ? ICON.read : ICON.edit}</span>
+    <div class="body">
+    <div class="ti"><span class="badge author agent">{approval.agent}</span> {actionText[approval.action]} {targetLabel(approval)}</div>
+    <div class="qrow-meta"><span>{titleOf(approval.type, c ?? undefined)}</span><span>{when(approval.created_at)}</span>{#if approval.via}<span title={approval.via.node}>{viaText(approval.via)}</span>{/if}</div>
     {#if approval.note}<p class="note">“{approval.note}”</p>{/if}
     {#if elsewhere}<Banner tone="crit">This card was already decided elsewhere, so your edit can't be used. <b>Dismiss it</b><i>Copy anything you want to keep first.</i></Banner>{/if}
     {#if approval.stale && !elsewhere}<Banner tone="crit">This changed since the agent read it, so it can't be accepted. <b>Reject it or request changes</b><i>The agent resubmits against the current version.</i></Banner>{/if}
@@ -206,7 +212,7 @@
     {:else if form && c}
       <div class="fields">
         {#if form.__title !== undefined}
-          <div class="field"><label for="t-{approval.id}">Title</label><input id="t-{approval.id}" bind:value={editing[approval.id].__title} /></div>
+          <div class="field wide"><label class="lbl-caps flabel" for="t-{approval.id}">Title</label><input class="input" id="t-{approval.id}" bind:value={editing[approval.id].__title} /></div>
         {/if}
         {#each Object.keys(approval.payload.fields ?? {}) as name (name)}
           {#if fields[name]}<FieldInput {name} field={fields[name]} config={c} {records} bind:value={editing[approval.id][name]} />{/if}
@@ -219,17 +225,22 @@
       {@render changes(approval, approval.payload)}
     {/if}
 
-    <div class="form-actions">
-      <button class="btn p" onclick={() => decide(approval, 'accept')} disabled={busy === approval.id || approval.stale || elsewhere}>{form ? 'Accept with edits' : 'Accept'}</button>
-      {#if elsewhere}
-        <button class="btn" onclick={() => dismiss(approval)}>Dismiss</button>
-      {:else if approval.action !== 'document.select'}
-        {#if form}<button class="btn" onclick={() => delete editing[approval.id]}>Discard edits</button>{:else}<button class="btn" onclick={() => startEdit(approval)} disabled={approval.stale}>Edit</button>{/if}
-      {/if}
-      <input class="reason" placeholder="Reason or notes for the agent" bind:value={reasons[approval.id]} disabled={elsewhere} />
-      <button class="btn" onclick={() => decide(approval, 'request_changes')} disabled={busy === approval.id || elsewhere}>Request changes</button>
-      <button class="lnk d" onclick={() => decide(approval, 'reject')} disabled={busy === approval.id || elsewhere}>Reject</button>
-      {#if approval.target_id && approval.action.startsWith('document')}<a class="lnk" href={href({ view: 'document', id: approval.target_id })}>Open document</a>{/if}
+    <input class="input reason" placeholder="Reason or notes for the agent" bind:value={reasons[approval.id]} disabled={elsewhere} />
+    </div>
+    <div class="side">
+      <div class="slots">
+        <span class="slot">{#if approval.target_id && approval.action.startsWith('document')}<a class="lnk" href={href({ view: 'document', id: approval.target_id })} title="Open the document">Open</a>{/if}</span>
+        <span class="slot"><button class="lnk d" onclick={() => decide(approval, 'reject')} disabled={busy === approval.id || elsewhere}>Reject</button></span>
+        <span class="slot"><button class="btn p" onclick={() => decide(approval, 'accept')} disabled={busy === approval.id || approval.stale || elsewhere}>{form ? 'Accept with edits' : 'Accept'}</button></span>
+        <div class="extra">
+          {#if elsewhere}
+            <button class="btn" onclick={() => dismiss(approval)}>Dismiss</button>
+          {:else if approval.action !== 'document.select'}
+            {#if form}<button class="lnk" onclick={() => delete editing[approval.id]}>Discard edits</button>{:else}<button class="lnk" onclick={() => startEdit(approval)} disabled={approval.stale}>Edit</button>{/if}
+          {/if}
+          <button class="lnk" onclick={() => decide(approval, 'request_changes')} disabled={busy === approval.id || elsewhere}>Request changes</button>
+        </div>
+      </div>
     </div>
   </article>
 {:else}
@@ -237,7 +248,7 @@
 {/each}
 
 {#if showDecided}
-  <h2 class="subhead">Decided</h2>
+  <SectionHeader variant="pill" class="subhead" detail={decided.length}>decided</SectionHeader>
   <ul class="decided">
     {#each decided as approval (approval.id)}
       <li>

@@ -1,6 +1,7 @@
 /* hoja's own layout on Tracon's look. The tokens, the reset and the shared
-   primitives (.btn, .lnk, .banner, .empty, .segmented, .toggle) come from
-   @tracon/ui, imported first in main.ts; this file only places hoja's
+   primitives (.btn, .lnk, .banner, .empty, .segmented, .toggle, the controls
+   .input/.select/.field/.pick/.ck, .phead/.crumb, .card, .secnav and the
+   queue row .qrow with its answer .slots) come from @tracon/ui, imported first in main.ts; this file only places hoja's
    screens and styles what is hoja's alone.
 
    Colour rules: amber (--wait) is something waiting on you (a card, a type
@@ -54,30 +55,28 @@ code { color: var(--ink2); }
 /* The end clears Tracon's navigation mark on a phone: .page-end's inset on
    top of the page's own padding (0px outside Tracon). */
 .content { margin-left: 220px; padding: 24px 24px calc(56px + var(--tracon-inset-bottom, 0px)); max-width: 1500px; }
+/* Framed, no sidebar: the page is the frame's, at its full width. */
+.framed .content { margin-left: 0; max-width: none; padding-top: 20px; }
 .content .banner { margin: 0 0 12px; }
-.page-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; margin-bottom: 6px; }
-.eyebrow { margin: 0 0 4px; color: var(--dim); font-size: 12.5px; }
-.eyebrow a { color: var(--dim); }
+/* The page head, then (framed) the section nav, then the page. */
+.content > .phead, .content > .crumb + .phead { margin-bottom: 10px; }
+.content > .crumb { margin-bottom: 6px; }
+.content > .secnav { margin-bottom: 14px; }
 .actions { display: flex; gap: 8px 14px; align-items: center; flex-wrap: wrap; }
-.status-line { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
+.status-line { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 
-/* Without specificity, so a card's tone (@tracon/ui's .tone-*) sets its ground. */
-:where(.card) { background: var(--s1); }
-.card { border-radius: 4px; padding: 16px 18px; }
+/* A card is @tracon/ui's .card; hoja spaces them and pads them a little more. */
+.card { padding: 16px 18px; display: block; }
 .card + .card, .card + section, section + .card { margin-top: 12px; }
 .form > h2 { margin-bottom: 12px; }
 .form-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
 .fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px 16px; }
-.field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+/* A field is @tracon/ui's .field; its label may carry a mark beside it. */
 .field.wide { grid-column: 1 / -1; }
-.field label { font-weight: 500; font-size: 13px; display: flex; gap: 6px; align-items: center; }
-.field small { color: var(--dim); font-size: 12px; }
-input[type="text"], input:not([type]), input[type="search"], textarea, select {
-  width: 100%; border: 0; border-radius: 4px; padding: 7px 9px; background: var(--s2); color: var(--ink);
-}
-.content > input[type="search"], .list-pane input[type="search"] { background: var(--s1); }
-textarea { resize: vertical; line-height: 1.45; }
-input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--acc); }
+.field > .flabel { display: flex; gap: 6px; align-items: center; }
+.field > .flabel .badge { letter-spacing: 0; text-transform: none; }
+.field > .input, .field > .select { width: 100%; }
+.list-pane .search { width: 100%; }
 .required { color: var(--crit); }
 .form-actions { display: flex; gap: 8px 14px; align-items: center; flex-wrap: wrap; margin-top: 14px; }
 .hint, .muted { color: var(--dim); font-size: 12.5px; }
@@ -113,17 +112,17 @@ li.empty { list-style: none; }
 .list-pane { position: sticky; top: 16px; }
 .search { margin-bottom: 10px; }
 .record-list, .doc-list, .type-list, .chosen, .available, .decided { list-style: none; margin: 0; padding: 0; }
-.record-list, .doc-list, .chosen { display: flex; flex-direction: column; gap: 4px; }
-.record-list .tr-line .tr-row { padding: 0 12px 0 0; overflow: hidden; }
-.record-list .bar { align-self: stretch; width: 3px; flex: none; margin-right: 11px; }
-.record-list li.active .tr-line .tr-row { background: var(--s2); }
-.record-list li.active .bar { background: var(--acc); }
-.rec, .doc { display: flex; flex-direction: column; gap: 4px; padding: 9px 0; min-width: 0; }
-.record-list .label { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; }
+.record-list, .doc-list { display: flex; flex-direction: column; gap: 2px; }
+.chosen { display: flex; flex-direction: column; gap: 4px; }
+/* Records and documents are Tracon's queue rows. */
+.rec, .doc { display: block; min-width: 0; }
+.record-list .label { white-space: normal; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; }
+.qrow-meta .badge { font-size: 11px; }
+.chip.solid.wait { color: var(--wait); }
+.doc-group { display: flex; flex-direction: column; gap: 6px; }
+.doc-group + .doc-group { margin-top: 16px; }
 .meta { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .type-list li + li { margin-top: 12px; }
-.doc { padding: 4px 0; }
-.doc-list .label { font-weight: 600; font-size: 15px; }
 
 .revisions ol { list-style: none; padding: 0; margin: 8px 0 0; }
 .revisions li { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 6px 0; border-top: 1px solid var(--rule); }
@@ -145,23 +144,29 @@ summary { cursor: pointer; color: var(--acc); }
 
 /* A card waits on you: tone-wait, an amber bar and wash. A stale one can't
    be accepted, so it drops to the quiet treatment, tone-dim. */
-.approval h2 { font-weight: 500; }
-.approval .banner { margin-bottom: 10px; }
-.note { font-style: italic; margin: 0 0 10px; color: var(--ink2); }
+.approval + .approval { margin-top: 4px; }
+.approval > .body { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.approval > .body > .ti { white-space: normal; }
+.approval > .body > .qrow-meta { margin-top: -7px; }
+.approval .banner { margin: 0; }
+.approval > .side { align-self: start; }
+.approval .reason { max-width: 32rem; }
+.note { font-style: italic; margin: 0; color: var(--ink2); }
 .changes { width: 100%; border-collapse: collapse; }
 .changes th, .changes td { text-align: left; padding: 7px 8px; border-top: 1px solid var(--rule); vertical-align: top; }
 .changes th { font-size: 12px; font-weight: 500; color: var(--dim); border-top: 0; }
 .compare { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .compare ol { margin: 0; padding-left: 20px; }
-.reason { flex: 1; min-width: 200px; }
+
 .subhead { margin: 28px 0 10px; }
+.content > .tr-sec.subhead { margin: 28px 0 6px; }
 .decided li { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 8px 0; border-top: 1px solid var(--rule); }
 .decided .right { font: 12px var(--mono); }
-.page-head .toggle { padding: 0; }
+.phead .toggle { padding: 0; }
 
 .template-review { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 48%); gap: 18px; align-items: start; }
 .template-review .preview iframe { height: 75vh; }
-.template-review select { width: auto; }
+.template-review .select { width: auto; }
 pre.lines { margin: 0; font: 12px/1.5 var(--mono); overflow-x: auto; }
 pre.lines .add { display: block; background: color-mix(in srgb, var(--ok) 18%, transparent); }
 pre.lines .remove { display: block; background: color-mix(in srgb, var(--crit) 16%, transparent); }

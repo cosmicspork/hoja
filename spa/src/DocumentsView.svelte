@@ -1,10 +1,12 @@
 <script lang="ts">
-  import { Banner, Empty, LoadGate, Row } from '@tracon/ui/svelte';
+  import { Banner, Empty, LoadGate, SectionHeader } from '@tracon/ui/svelte';
+  import { ICON } from '@tracon/ui/icons';
+  import type { Snippet } from 'svelte';
   import FieldInput from './FieldInput.svelte';
-  import { api, message, type HojaDocument, type TypeStatus } from './lib/api';
-  import { authorText, formOf, href, patch, titleOf, when } from './lib/views';
+  import { api, message, type Approval, type HojaDocument, type TypeStatus } from './lib/api';
+  import { age, authorText, formOf, href, patch, titleOf, when } from './lib/views';
 
-  let { types, onchange }: { types: TypeStatus[]; onchange: () => void } = $props();
+  let { types, onchange, workspace = '', nav }: { types: TypeStatus[]; onchange: () => void; workspace?: string; nav?: Snippet } = $props();
 
   const usable = $derived(types.filter(t => t.config));
   let documents = $state<HojaDocument[]>([]);
@@ -19,8 +21,22 @@
 
   const newConfig = $derived(usable.find(t => t.name === newType)?.config ?? null);
 
+  // Agents' cards on each document: suggestions waiting on you.
+  let suggestions = $state<Map<string, number>>(new Map());
+  // The documents under a pill header per type, in the order types are listed.
+  const groups = $derived.by(() => {
+    const order = [...types.map(t => t.name), ...documents.map(d => d.type)];
+    const names = [...new Set(order)].filter(name => documents.some(d => d.type === name));
+    return names.map(name => ({ name, title: titleOf(name, types.find(t => t.name === name)?.config ?? undefined), docs: documents.filter(d => d.type === name) }));
+  });
+
   async function load() {
     try {
+      api.approvals('pending').then((list: Approval[]) => {
+        const counts = new Map<string, number>();
+        for (const a of list) if (a.target_id && a.action.startsWith('document')) counts.set(a.target_id, (counts.get(a.target_id) ?? 0) + 1);
+        suggestions = counts;
+      }).catch(() => {});
       documents = await api.documents();
       loaded = true;
       loadError = null;
@@ -51,15 +67,12 @@
   $effect(() => { load(); });
 </script>
 
-<header class="page-head">
-  <div>
-    <p class="eyebrow">Workspace</p>
-    <h1>Documents</h1>
-  </div>
-  <div class="actions">
-    <button class="btn" onclick={startNew} disabled={!usable.length}>New document</button>
-  </div>
+<header class="phead">
+  <h1 class="h4">Documents <b>{documents.length} {documents.length === 1 ? 'document' : 'documents'}{workspace ? ` · workspace ${workspace}` : ''}</b></h1>
+  <span class="grow"></span>
+  <button class="btn p" onclick={startNew} disabled={!usable.length}>New document</button>
 </header>
+{@render nav?.()}
 
 {#if error}<Banner tone="crit" role="alert">{error}</Banner>{/if}
 {#if !usable.length}
@@ -71,14 +84,14 @@
     <h2>New document</h2>
     <div class="fields">
       <div class="field">
-        <label for="new-type">Type</label>
-        <select id="new-type" bind:value={newType}>
+        <label class="lbl-caps flabel" for="new-type">Type</label>
+        <select class="select" id="new-type" bind:value={newType}>
           {#each usable as t (t.name)}<option value={t.name}>{titleOf(t.name, t.config ?? undefined)}</option>{/each}
         </select>
       </div>
       <div class="field">
-        <label for="new-title">Title <span class="required">*</span></label>
-        <input id="new-title" bind:value={newTitle} />
+        <label class="lbl-caps flabel" for="new-title">Title <span class="required">*</span></label>
+        <input class="input" id="new-title" bind:value={newTitle} />
       </div>
       {#each Object.entries(newConfig.document.fields) as [name, field] (name)}
         <FieldInput {name} {field} config={newConfig} bind:value={form[name]} disabled={busy} />
@@ -92,23 +105,32 @@
 {/if}
 
 <LoadGate status={{ loaded, error: loadError }} what="documents" onretry={load}>
-  <ul class="doc-list">
-    {#each documents as doc (doc.id)}
-      <li>
-        <Row href={href({ view: 'document', id: doc.id })}>
-          <span class="doc">
-            <span class="label">{doc.title}</span>
-            <span class="meta">
-              <span class="muted">{titleOf(doc.type, types.find(t => t.name === doc.type)?.config ?? undefined)}</span>
-              {#if doc.approved}<span class="badge ok">approved</span>{:else if doc.approved_at}<span class="badge warn">changed since approval</span>{:else}<span class="badge">draft</span>{/if}
-              <span class="badge author {doc.created_by?.author}">{authorText(doc.created_by)}</span>
-              <span class="mono">updated {when(doc.updated_at)}</span>
-            </span>
-          </span>
-        </Row>
-      </li>
-    {:else}
-      <li><Empty>No documents yet.</Empty></li>
-    {/each}
-  </ul>
+  {#each groups as group (group.name)}
+    <section class="doc-group">
+      <SectionHeader variant="pill" detail={group.docs.length}>{group.title.toLowerCase()}</SectionHeader>
+      <ul class="doc-list">
+        {#each group.docs as doc (doc.id)}
+          {@const waiting = suggestions.get(doc.id) ?? 0}
+          <!-- Amber when it waits on you: agents' suggestions, or a change since you approved it. -->
+          <li>
+            <a class="qrow gutter {waiting || (!doc.approved && doc.approved_at) ? 'tone-wait' : 'tone-none'}" href={href({ view: 'document', id: doc.id })}>
+              <span class="age" title={`Updated ${when(doc.updated_at)}`}>{age(doc.updated_at)}</span>
+              <span class="gi" aria-hidden="true">{ICON.read}</span>
+              <span class="doc">
+                <span class="ti label">{#if waiting}<em>{waiting} {waiting === 1 ? 'suggestion' : 'suggestions'}</em>{/if}{doc.title}</span>
+                <span class="qrow-meta">
+                  {#if doc.approved}<span class="chip solid ok">approved</span>{:else if doc.approved_at}<span class="chip solid wait">changed since approval</span>{:else}<span class="chip solid">draft</span>{/if}
+                  <span class="badge author {doc.created_by?.author}">{authorText(doc.created_by)}</span>
+                  <span>updated {when(doc.updated_at)}</span>
+                </span>
+              </span>
+              <span class="side"><span class="lnk">Open</span></span>
+            </a>
+          </li>
+        {/each}
+      </ul>
+    </section>
+  {:else}
+    <Empty>No documents yet.</Empty>
+  {/each}
 </LoadGate>

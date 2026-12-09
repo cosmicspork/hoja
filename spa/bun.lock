@@ -5,7 +5,7 @@
     "": {
       "name": "hoja-spa",
       "dependencies": {
-        "@tracon/ui": "npm:@cosmicspork/tracon-ui@^0.71.1",
+        "@tracon/ui": "npm:@cosmicspork/tracon-ui@^0.72.0",
       },
       "devDependencies": {
         "@happy-dom/global-registrator": "20",
@@ -71,7 +71,7 @@
 
     "@sveltejs/vite-plugin-svelte": ["@sveltejs/vite-plugin-svelte@7.3.0", "", { "dependencies": { "deepmerge": "^4.3.1", "magic-string": "^1.0.0", "obug": "^2.1.0", "vitefu": "^1.1.2" }, "peerDependencies": { "svelte": "^5.46.4", "vite": "^8.0.0-beta.7 || ^8.0.0" } }, "sha512-QbRoJyD92e9R0ufeQIWRHrCC0ObcqSv/aBDdrQMoU+sypav3cDx5wytdQ6GLdXjEMO6xjrXGzfkUygng8JMv0A=="],
 
-    "@tracon/ui": ["@cosmicspork/tracon-ui@0.71.1", "", { "peerDependencies": { "svelte": "^5.0.0" }, "optionalPeers": ["svelte"] }, "sha512-gVVqVdJEnKgipS7JJZG3MFoaoOn4zfQbSi+g4Aq53l9ZrjrB2zrs6ZNJeZQemchjGZp+vhYp1Pv7UHx1imAJpw=="],
+    "@tracon/ui": ["@cosmicspork/tracon-ui@0.72.0", "", { "peerDependencies": { "svelte": "^5.0.0" }, "optionalPeers": ["svelte"] }, "sha512-9QaDrdLmTuKBdj/McEMntYBuhncmNpdLsStsgxzhGSrr3mCAHuA82na7FR9OM2VP2Ayr+bVk6aY2IPL4OiCZvA=="],
 
     "@types/bun": ["@types/bun@1.4.4", "", { "dependencies": { "bun-types": "1.4.4" } }, "sha512-9wkRDXUXK124pEnAutE6n/l18j+i9GC5IAHK8TmX/2nlySETmky0OU6yL5U8pW1AoKh++AN9auDCr647BfurjQ=="],
 
