@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.0](https://github.com/cosmicspork/hoja/compare/v0.9.0...v0.10.0) (2026-12-09)
+
+
+### Features
+
+* **spa:** framed in Tracon, sections are one section nav and record kinds a pick ([#40](https://github.com/cosmicspork/hoja/issues/40)) ([e47228b](https://github.com/cosmicspork/hoja/commit/e47228b9b3637c9d9cd2f368114f3c3704b25053))
+
 ## [0.9.0](https://github.com/cosmicspork/hoja/compare/v0.8.0...v0.9.0) (2026-12-05)
 
 
