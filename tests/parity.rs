@@ -72,6 +72,11 @@ const PERSON_ROUTES: &[(&str, &str, Person)] = &[
              whether to accept it.",
         ),
     ),
+    (
+        "POST",
+        "/api/templates/preview/pages",
+        Excluded("The same template preview as page images, for the page to show."),
+    ),
     ("GET", "/api/records", Tool("records")),
     ("POST", "/api/records", Tool("record_create")),
     ("GET", "/api/records/{id}", Tool("record_show")),
@@ -110,7 +115,14 @@ const PERSON_ROUTES: &[(&str, &str, Person)] = &[
     (
         "GET",
         "/api/documents/{id}/preview.pdf",
-        Excluded("PDF bytes for the page's preview frame. Agents render with document_build."),
+        Excluded("PDF bytes the page offers to download. Agents render with document_build."),
+    ),
+    (
+        "GET",
+        "/api/documents/{id}/preview/pages",
+        Excluded(
+            "The PDF's pages as images for the page's preview. Agents render with document_build.",
+        ),
     ),
     ("POST", "/api/documents/{id}/export", Tool("document_build")),
     (

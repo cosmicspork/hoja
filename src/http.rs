@@ -1,7 +1,7 @@
 // Handlers return a ready `Response` as their error, which is how axum expects it.
 #![allow(clippy::result_large_err)]
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -15,6 +15,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{MethodRouter, get, post, put},
 };
+use base64::Engine as _;
 use rust_embed::Embed;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -30,6 +31,7 @@ use crate::model::{
 use crate::ops::{self, Op, Verb};
 use crate::render::{self, RenderError, Typst};
 use crate::store::{Resolved, Store, StoreError};
+use crate::templates::TemplateFile;
 
 /// The header naming the agent behind a CLI request. Browsers can't send it
 /// cross-origin without a preflight hoja never answers.
@@ -37,6 +39,15 @@ pub const AGENT_HEADER: &str = "x-hoja-agent";
 const MAX_WAIT: u64 = 45;
 /// The largest JSON body a handler reads.
 pub(crate) const BODY_LIMIT: usize = 64 * 1024;
+/// The most base64 a page-images preview carries. Inside Tracon a page's
+/// request may be relayed from the node that owns the data, and the relay
+/// refuses an answer over 3,096,576 bytes (`MAX_RELAYED_BODY` in Tracon's
+/// `plugin_pages.rs`), so the pages stay under it with room for the JSON.
+pub const PREVIEW_PAGES_BUDGET: usize = 2_500_000;
+/// The resolutions a preview tries, sharpest first, until its pages fit
+/// [`PREVIEW_PAGES_BUDGET`]. 144 is Typst's default and sharp on a high
+/// density screen; 72 is one pixel per point.
+const PREVIEW_PPI: [u32; 3] = [144, 96, 72];
 
 #[derive(Clone)]
 pub struct App {
@@ -70,7 +81,12 @@ pub fn read_only() -> Response {
 /// The requests that change nothing although they are POSTs: MCP on the
 /// plugin socket, whose tool calls `ops::run` checks one by one, and the
 /// page's previews.
-const READS_BY_POST: &[&str] = &["/", "/api/templates/preview", "/api/markdown"];
+const READS_BY_POST: &[&str] = &[
+    "/",
+    "/api/templates/preview",
+    "/api/templates/preview/pages",
+    "/api/markdown",
+];
 
 /// On a read copy, refuse every request that could write, whichever router
 /// it reaches: the person's API, the agent API on `agent_listen`, or the
@@ -319,15 +335,7 @@ async fn rendered(app: &App, id: String, format: Format) -> Result<(Resolved, Ve
     }
     let bytes = match format {
         Format::Pdf => {
-            if resolved.config.template.is_none() {
-                return Err(render_error(RenderError::NoTemplate));
-            }
-            let store = app.store.clone();
-            let config = resolved.config.clone();
-            let (entry, files) = blocking(move || store.template_closure(&config))
-                .await?
-                .map_err(store_error)?;
-            let data = render::data(&resolved, app.workspace.config.owner.as_deref(), &today());
+            let (files, entry, data) = compile_input(app, &resolved).await?;
             app.typst
                 .pdf(&files, &entry, &data)
                 .await
@@ -339,11 +347,93 @@ async fn rendered(app: &App, id: String, format: Format) -> Result<(Resolved, Ve
     Ok((resolved, bytes))
 }
 
+/// What Typst compiles: the accepted template files a template reaches, its
+/// entry file, and the data.
+type CompileInput = (BTreeMap<String, TemplateFile>, String, Value);
+
+/// A document's template and data, ready for Typst.
+async fn compile_input(app: &App, resolved: &Resolved) -> Result<CompileInput, Response> {
+    if resolved.config.template.is_none() {
+        return Err(render_error(RenderError::NoTemplate));
+    }
+    let store = app.store.clone();
+    let config = resolved.config.clone();
+    let (entry, files) = blocking(move || store.template_closure(&config))
+        .await?
+        .map_err(store_error)?;
+    let data = render::data(resolved, app.workspace.config.owner.as_deref(), &today());
+    Ok((files, entry, data))
+}
+
+/// A document's template and data by id, refused like its PDF export when
+/// the type exports no PDF.
+async fn document_compile_input(app: &App, id: String) -> Result<CompileInput, Response> {
+    let store = app.store.clone();
+    let resolved = blocking(move || store.resolve(&id))
+        .await?
+        .map_err(store_error)?;
+    if !resolved.config.exports.contains(&Format::Pdf) {
+        return Err(error(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            "this type does not export pdf",
+        ));
+    }
+    compile_input(app, &resolved).await
+}
+
 async fn preview(State(app): State<App>, Path(id): Path<String>) -> Response {
     match rendered(&app, id, Format::Pdf).await {
         Ok((_, bytes)) => ([(header::CONTENT_TYPE, "application/pdf")], bytes).into_response(),
         Err(response) => response,
     }
+}
+
+async fn preview_pages(State(app): State<App>, Path(id): Path<String>) -> Response {
+    match document_compile_input(&app, id).await {
+        Ok(input) => pages(&app, input).await,
+        Err(response) => response,
+    }
+}
+
+/// The pages as PNG images, for the page to show where a browser won't run
+/// its PDF viewer: Chrome's refuses a sandboxed frame, which is how Tracon
+/// shows plugin pages. `{"ppi", "page_count", "pages": [base64 PNG]}`, at
+/// the sharpest resolution in [`PREVIEW_PPI`] whose pages fit
+/// [`PREVIEW_PAGES_BUDGET`]. When even the last doesn't fit them all, the
+/// pages that fit come first and `page_count` says how many there are.
+async fn pages(app: &App, (files, entry, data): CompileInput) -> Response {
+    let mut rendered = Vec::new();
+    let mut ppi = PREVIEW_PPI[0];
+    for candidate in PREVIEW_PPI {
+        ppi = candidate;
+        rendered = match app.typst.png_pages(&files, &entry, &data, ppi).await {
+            Ok(pages) => pages,
+            Err(e) => return render_error(e),
+        };
+        if fitting(&rendered, PREVIEW_PAGES_BUDGET) == rendered.len() {
+            break;
+        }
+    }
+    let pages: Vec<String> = rendered
+        .iter()
+        .take(fitting(&rendered, PREVIEW_PAGES_BUDGET))
+        .map(|png| base64::engine::general_purpose::STANDARD.encode(png))
+        .collect();
+    Json(json!({"ppi": ppi, "page_count": rendered.len(), "pages": pages})).into_response()
+}
+
+/// How many of `pages`, from the first, fit in `budget` bytes once base64
+/// has grown them.
+fn fitting(pages: &[Vec<u8>], budget: usize) -> usize {
+    let mut used = 0;
+    pages
+        .iter()
+        .take_while(|png| {
+            used += png.len().div_ceil(3) * 4;
+            used <= budget
+        })
+        .count()
 }
 
 /// Writes the export into `<workspace>/out/`, named by the type's pattern.
@@ -452,10 +542,32 @@ async fn template_preview(
     State(app): State<App>,
     bytes: Result<Bytes, BytesRejection>,
 ) -> Response {
-    let input: TemplatePreview = match parse(bytes) {
+    let (closure, entry, data) = match template_compile_input(&app, bytes).await {
         Ok(input) => input,
         Err(response) => return response,
     };
+    match app.typst.pdf(&closure, &entry, &data).await {
+        Ok(bytes) => ([(header::CONTENT_TYPE, "application/pdf")], bytes).into_response(),
+        Err(e) => render_error(e),
+    }
+}
+
+/// The same render as [`template_preview`], as page images.
+async fn template_preview_pages(
+    State(app): State<App>,
+    bytes: Result<Bytes, BytesRejection>,
+) -> Response {
+    match template_compile_input(&app, bytes).await {
+        Ok(input) => pages(&app, input).await,
+        Err(response) => response,
+    }
+}
+
+async fn template_compile_input(
+    app: &App,
+    bytes: Result<Bytes, BytesRejection>,
+) -> Result<CompileInput, Response> {
+    let input: TemplatePreview = parse(bytes)?;
     let job_app = app.clone();
     let prepared = blocking(move || -> Result<_, StoreError> {
         let app = job_app;
@@ -511,16 +623,8 @@ async fn template_preview(
         };
         Ok((closure, entry, data))
     })
-    .await;
-    let (closure, entry, data) = match prepared {
-        Ok(Ok(v)) => v,
-        Ok(Err(e)) => return store_error(e),
-        Err(response) => return response,
-    };
-    match app.typst.pdf(&closure, &entry, &data).await {
-        Ok(bytes) => ([(header::CONTENT_TYPE, "application/pdf")], bytes).into_response(),
-        Err(e) => render_error(e),
-    }
+    .await?;
+    prepared.map_err(store_error)
 }
 
 #[derive(Deserialize)]
@@ -897,6 +1001,7 @@ pub fn person_api() -> Api {
         .get("/api/templates/change", template_change)
         .post("/api/templates/accept", accept_template)
         .post("/api/templates/preview", template_preview)
+        .post("/api/templates/preview/pages", template_preview_pages)
         .get("/api/records", records)
         .post("/api/records", create_record)
         .get("/api/records/{id}", record)
@@ -910,6 +1015,7 @@ pub fn person_api() -> Api {
         .put("/api/documents/{id}/sections/{section}", select)
         .post("/api/documents/{id}/approve", approve)
         .get("/api/documents/{id}/preview.pdf", preview)
+        .get("/api/documents/{id}/preview/pages", preview_pages)
         .post("/api/documents/{id}/export", person_export)
         .post("/api/markdown", markdown_preview)
         .get("/api/approvals", approvals)
@@ -1010,4 +1116,21 @@ pub fn agent_router(app: App) -> Router {
         .layer(middleware::from_fn_with_state(app.clone(), refuse_writes))
         .layer(middleware::from_fn_with_state(app.clone(), guard))
         .with_state(app)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fitting;
+
+    #[test]
+    fn preview_pages_fit_the_budget_from_the_first() {
+        let pages = vec![vec![0u8; 3], vec![0u8; 4], vec![0u8; 3]];
+        // Base64 grows them to 4, 8 and 4 bytes.
+        assert_eq!(fitting(&pages, 16), 3);
+        assert_eq!(fitting(&pages, 15), 2);
+        assert_eq!(fitting(&pages, 12), 2);
+        assert_eq!(fitting(&pages, 11), 1);
+        assert_eq!(fitting(&pages, 3), 0);
+        assert_eq!(fitting(&[], 0), 0);
+    }
 }

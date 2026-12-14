@@ -107,7 +107,7 @@ agent_listen = "127.0.0.1:4520"
 
 Pointing `workspace` at an existing workspace, such as `~/hoja`, keeps its data in place. Stop the standalone server first (`systemctl --user stop hoja.socket hoja.service`), since `agent_listen` on 4520 would collide with it and two servers shouldn't share one database.
 
-The socket's HTTP API is the operator's alone, so it refuses `/api/agent/*`; agents use the tools. With `agent_listen` set, the CLI and `hoja mcp` also work against that port (`HOJA_URL` if it isn't 4520) with the same agent checks as standalone; it serves nothing else. Inside Tracon the page is framed and may not display PDF previews; each preview has a download link.
+The socket's HTTP API is the operator's alone, so it refuses `/api/agent/*`; agents use the tools. With `agent_listen` set, the CLI and `hoja mcp` also work against that port (`HOJA_URL` if it isn't 4520) with the same agent checks as standalone; it serves nothing else. Inside Tracon the page is a sandboxed frame, where Chrome runs no PDF viewer, so previews show the PDF's pages as PNG images and each has a link to download the PDF itself. A preview's images stay under the most (about 3 MB) Tracon relays from the node that owns the data: hoja renders at 144 pixels per inch, steps down to 96 and then 72 when the pages would not fit, and past that shows the pages that fit and says how many it left out.
 
 ### Replicated data
 

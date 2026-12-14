@@ -130,7 +130,8 @@ li.empty { list-style: none; }
 
 .doc-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 46%); gap: 18px; align-items: start; }
 .preview { position: sticky; top: 16px; }
-.preview iframe { width: 100%; height: calc(100vh - 120px); border: 0; border-radius: 4px; background: #fff; }
+.preview .pages { display: flex; flex-direction: column; gap: 10px; max-height: calc(100vh - 160px); overflow-y: auto; margin-bottom: 8px; }
+.preview .pages img { display: block; width: 100%; height: auto; border-radius: 4px; background: #fff; box-shadow: 0 0 0 1px var(--rule); }
 .lints ul { margin: 8px 0 0; padding: 0; list-style: none; }
 .lints li { padding: 4px 0; }
 /* A card is --s1, so the rows on it step up to --s2. */
@@ -165,7 +166,7 @@ summary { cursor: pointer; color: var(--acc); }
 .phead .toggle { padding: 0; }
 
 .template-review { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 48%); gap: 18px; align-items: start; }
-.template-review .preview iframe { height: 75vh; }
+.template-review .preview .pages { max-height: 75vh; }
 .template-review .select { width: auto; }
 pre.lines { margin: 0; font: 12px/1.5 var(--mono); overflow-x: auto; }
 pre.lines .add { display: block; background: color-mix(in srgb, var(--ok) 18%, transparent); }
@@ -176,7 +177,7 @@ pre.lines .skip { display: block; color: var(--dim); font-style: italic; padding
 @media (max-width: 1100px) {
   .doc-layout, .template-review { grid-template-columns: 1fr; }
   .preview { position: static; }
-  .preview iframe { height: 70vh; }
+  .preview .pages { max-height: 70vh; }
 }
 @media (max-width: 760px) {
   .sidebar { position: static; width: auto; }

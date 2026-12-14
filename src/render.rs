@@ -502,16 +502,49 @@ pub struct Typst {
     pub fonts: PathBuf,
 }
 
+/// What one Typst run writes.
+enum Output {
+    Pdf,
+    /// One PNG per page at this many pixels per inch.
+    Png {
+        ppi: u32,
+    },
+}
+
 impl Typst {
-    /// Compiles `entry` against `data` in a scratch root holding only the
-    /// given (accepted) template files and `data.json`, so a template can't
-    /// reach the workspace, its database, or a template file nobody accepted.
+    /// Compiles `entry` against `data` into a PDF.
     pub async fn pdf(
         &self,
         files: &BTreeMap<String, TemplateFile>,
         entry: &str,
         data: &Value,
     ) -> Result<Vec<u8>, RenderError> {
+        let mut pages = self.compile(files, entry, data, Output::Pdf).await?;
+        Ok(pages.remove(0))
+    }
+
+    /// Compiles `entry` against `data` into one PNG per page, in page order.
+    pub async fn png_pages(
+        &self,
+        files: &BTreeMap<String, TemplateFile>,
+        entry: &str,
+        data: &Value,
+        ppi: u32,
+    ) -> Result<Vec<Vec<u8>>, RenderError> {
+        self.compile(files, entry, data, Output::Png { ppi }).await
+    }
+
+    /// Compiles in a scratch root holding only the given (accepted) template
+    /// files and `data.json`, so a template can't reach the workspace, its
+    /// database, or a template file nobody accepted. Answers the files Typst
+    /// wrote: the PDF, or each page's PNG in order.
+    async fn compile(
+        &self,
+        files: &BTreeMap<String, TemplateFile>,
+        entry: &str,
+        data: &Value,
+        output: Output,
+    ) -> Result<Vec<Vec<u8>>, RenderError> {
         let io = |e: std::io::Error| RenderError::Io(e.to_string());
         let scratch = tempfile::tempdir().map_err(io)?;
         let root = scratch.path().join("root");
@@ -524,16 +557,31 @@ impl Typst {
         }
         std::fs::create_dir_all(&root).map_err(io)?;
         std::fs::write(root.join("data.json"), data.to_string()).map_err(io)?;
-        let output = scratch.path().join("out.pdf");
+        let out = scratch.path().join("out");
+        std::fs::create_dir_all(&out).map_err(io)?;
         let mut command = tokio::process::Command::new(&self.binary);
         command
             .arg("compile")
             .arg("--root")
             .arg(&root)
-            .arg(root.join(entry))
-            .arg(&output)
             .current_dir(scratch.path())
             .kill_on_drop(true);
+        match output {
+            Output::Pdf => {
+                command.arg(root.join(entry)).arg(out.join("out.pdf"));
+            }
+            Output::Png { ppi } => {
+                // `{0p}` pads page numbers to the same width, so the names
+                // sort in page order.
+                command
+                    .arg("--format")
+                    .arg("png")
+                    .arg("--ppi")
+                    .arg(ppi.to_string())
+                    .arg(root.join(entry))
+                    .arg(out.join("page-{0p}.png"));
+            }
+        }
         if self.fonts.is_dir() {
             command.arg("--font-path").arg(&self.fonts);
         }
@@ -557,7 +605,19 @@ impl Typst {
                 .replace("─ root/", "─ templates/");
             return Err(RenderError::Compile(message.trim().to_string()));
         }
-        std::fs::read(&output).map_err(io)
+        let mut written: Vec<PathBuf> = std::fs::read_dir(&out)
+            .map_err(io)?
+            .map(|entry| entry.map(|e| e.path()))
+            .collect::<Result<_, _>>()
+            .map_err(io)?;
+        written.sort();
+        if written.is_empty() {
+            return Err(RenderError::Io("Typst wrote no output".into()));
+        }
+        written
+            .iter()
+            .map(|path| std::fs::read(path).map_err(io))
+            .collect()
     }
 }
 
