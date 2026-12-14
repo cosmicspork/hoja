@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.11.0](https://github.com/cosmicspork/hoja/compare/v0.10.0...v0.11.0) (2026-12-14)
+
+
+### Features
+
+* download exports from the page ([#43](https://github.com/cosmicspork/hoja/issues/43)) ([25625ee](https://github.com/cosmicspork/hoja/commit/25625eecf1e7959a0c60435e18a97ebfc1c2ca5a))
+
+
+### Bug Fixes
+
+* show document and template previews as PNG pages ([#42](https://github.com/cosmicspork/hoja/issues/42)) ([cb0481a](https://github.com/cosmicspork/hoja/commit/cb0481adc0550e8c772f31fac7ba4d2fd51c90e1))
+
 ## [0.10.0](https://github.com/cosmicspork/hoja/compare/v0.9.0...v0.10.0) (2026-12-09)
 
 
