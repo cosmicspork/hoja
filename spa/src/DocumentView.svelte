@@ -121,8 +121,19 @@
     }, true);
   }
 
-  function exportAs(format: Format) {
-    act(async () => `Wrote ${(await api.exportDocument(id, format)).path}`);
+  // The file comes to the browser as a download, not into the workspace's
+  // out/, which inside Tracon may be on another node than the person.
+  async function exportAs(format: Format) {
+    busy = true;
+    error = '';
+    notice = '';
+    try {
+      const file = await api.download(id, format);
+      const name = file.filename ?? view?.exports.find(f => f.format === format)?.filename ?? `document.${format}`;
+      saveBlob(file.blob, name);
+      notice = `Downloaded ${name}.`;
+    } catch (e) { error = message(e, 'Could not export the document.'); }
+    finally { busy = false; }
   }
 
   function add(section: string, recordId: string) {

@@ -157,8 +157,10 @@ templates/         Typst templates and anything they include (images, shared .ty
 samples/*.json     optional invented content for previewing a template before accepting it
 fonts/             optional; passed to Typst with --font-path
 hoja.sqlite3       the source of truth (created on first run, mode 0600)
-out/               exports
+out/               exports agents build (document_build, hoja build)
 ```
+
+The page's **Export** buttons download the file to your browser and write nothing into the workspace, so they work wherever the page is open, including from a Tracon node other than the one that owns the data. Agents build into `out/` on the machine hoja runs on. Both name a draft's file with `-DRAFT`.
 
 Keep separate workspaces for separate contexts, such as career records and work reports, so they never share a database. Back up `hoja.sqlite3` with its `-wal` and `-shm` files while the server is stopped, or take a consistent copy while it runs with `hoja export --data <workspace> --out <empty dir>` (see [Replicated data](#replicated-data)).
 

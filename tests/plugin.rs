@@ -1594,6 +1594,16 @@ async fn a_read_copy_refuses_every_write_and_writes_nothing() {
         })
         .count();
     assert_eq!(page.len(), writes_served);
+    // A download writes nothing, so a read copy serves it.
+    let (status, file) = reader
+        .person(
+            "GET",
+            &format!("/api/documents/{doc}/download?format=md"),
+            "",
+        )
+        .await;
+    assert_eq!(status, 200, "{file}");
+    assert!(file["bytes"].as_u64().unwrap() > 0, "{file}");
     // The page's previews are reads.
     let (status, preview) = reader
         .person("POST", "/api/markdown", "{\"text\":\"*hi*\"}")

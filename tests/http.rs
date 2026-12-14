@@ -96,6 +96,11 @@ impl Server {
         send(self.port, req).await
     }
 
+    /// The status, the head (lowercased) and the body as sent.
+    async fn raw(&self, req: Req<'_>) -> (u16, String, Vec<u8>) {
+        send_raw(self.port, req).await
+    }
+
     async fn accept_types(&self) {
         let (_, state) = self.send(self.person("GET", "/api/state", "")).await;
         for t in state["types"].as_array().unwrap() {
@@ -126,6 +131,13 @@ impl Server {
 }
 
 async fn send(port: u16, req: Req<'_>) -> (u16, Value) {
+    let (status, _, data) = send_raw(port, req).await;
+    let value = serde_json::from_slice(&data)
+        .unwrap_or_else(|_| json!({"bytes": data.len(), "pdf": data.starts_with(b"%PDF")}));
+    (status, value)
+}
+
+async fn send_raw(port: u16, req: Req<'_>) -> (u16, String, Vec<u8>) {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
     let host = req.host.unwrap_or_else(|| format!("127.0.0.1:{port}"));
     let origin = req
@@ -166,9 +178,7 @@ async fn send(port: u16, req: Req<'_>) -> (u16, Value) {
     } else {
         data.to_vec()
     };
-    let value = serde_json::from_slice(&data)
-        .unwrap_or_else(|_| json!({"bytes": data.len(), "pdf": data.starts_with(b"%PDF")}));
-    (status, value)
+    (status, head.to_ascii_lowercase(), data)
 }
 
 fn dechunk(mut data: &[u8]) -> Vec<u8> {
@@ -403,6 +413,118 @@ async fn exports_land_in_out_with_draft_names() {
     } else {
         eprintln!("typst is not on PATH; skipping the PDF preview check");
     }
+}
+
+#[tokio::test]
+async fn the_page_downloads_exports_without_writing_out() {
+    let server = start().await;
+    server.accept_types().await;
+    let item = json!({"type": "status-report", "kind": "item", "fields": {"text": "Shipped sync", "status": "done", "refs": ["!1"]}}).to_string();
+    let (_, created) = server
+        .send(server.agent("POST", "/api/agent/records", &item))
+        .await;
+    let record = created["result"]["id"].as_str().unwrap().to_string();
+    let doc = json!({"type": "status-report", "title": "October", "fields": {"period": "2026-10", "summary": "Quiet."}})
+        .to_string();
+    let (_, created) = server
+        .send(server.person("POST", "/api/documents", &doc))
+        .await;
+    let id = created["result"]["id"].as_str().unwrap().to_string();
+    let select = json!({"version": 1, "record_ids": [record]}).to_string();
+    let (status, _) = server
+        .send(server.person(
+            "PUT",
+            &format!("/api/documents/{id}/sections/done"),
+            &select,
+        ))
+        .await;
+    assert_eq!(status, 200);
+
+    let download = |format: &str| format!("/api/documents/{id}/download?format={format}");
+    let (status, head, body) = server.raw(server.person("GET", &download("md"), "")).await;
+    assert_eq!(status, 200, "{head}");
+    assert!(
+        head.contains("content-type: text/markdown; charset=utf-8"),
+        "{head}"
+    );
+    assert!(
+        head.contains(
+            "content-disposition: attachment; filename=\"sam_rivera_status_2026-10-draft.md\""
+        ),
+        "{head}"
+    );
+    let md = String::from_utf8(body).unwrap();
+    assert!(md.contains("## Done\n\n- Shipped sync"), "{md}");
+    assert!(
+        !server.root.join("out").exists(),
+        "a download writes nothing into out/"
+    );
+
+    let (status, head, body) = server
+        .raw(server.person("GET", &download("html"), ""))
+        .await;
+    assert_eq!(status, 200, "{head}");
+    assert!(
+        head.contains("content-type: text/html; charset=utf-8"),
+        "{head}"
+    );
+    assert!(
+        head.contains("filename=\"sam_rivera_status_2026-10-draft.html\""),
+        "{head}"
+    );
+    assert!(
+        String::from_utf8(body)
+            .unwrap()
+            .contains("<li>Shipped sync (!1)</li>")
+    );
+
+    for bad in ["", "?format=docx"] {
+        let (status, answer) = server
+            .send(server.person("GET", &format!("/api/documents/{id}/download{bad}"), ""))
+            .await;
+        assert_eq!(status, 400, "{bad}: {answer}");
+        assert_eq!(answer["error"], "invalid_request");
+    }
+
+    // Approved, the name loses its -DRAFT.
+    let (status, approved) = server.approve(&id).await;
+    assert_eq!(status, 200, "{approved}");
+    let (status, head, _) = server.raw(server.person("GET", &download("md"), "")).await;
+    assert_eq!(status, 200, "{head}");
+    assert!(
+        head.contains("filename=\"sam_rivera_status_2026-10.md\""),
+        "{head}"
+    );
+
+    if which("typst") {
+        let (status, head, body) = server.raw(server.person("GET", &download("pdf"), "")).await;
+        assert_eq!(status, 200, "{head}");
+        assert!(head.contains("content-type: application/pdf"), "{head}");
+        assert!(
+            head.contains("filename=\"sam_rivera_status_2026-10.pdf\""),
+            "{head}"
+        );
+        assert!(body.starts_with(b"%PDF"));
+    } else {
+        eprintln!("typst is not on PATH; skipping the PDF download check");
+    }
+    assert!(!server.root.join("out").exists());
+
+    // The agent's build still writes into out/.
+    let (status, built) = server
+        .send(server.agent(
+            "POST",
+            &format!("/api/agent/documents/{id}/build"),
+            "{\"format\":\"md\"}",
+        ))
+        .await;
+    assert_eq!(status, 200, "{built}");
+    assert!(
+        server
+            .root
+            .join("out/Sam_Rivera_Status_2026-10.md")
+            .is_file()
+    );
 }
 
 #[tokio::test]
