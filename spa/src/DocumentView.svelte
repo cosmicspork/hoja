@@ -1,11 +1,12 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import { Banner, Empty, Row, SideButton } from '@tracon/ui/svelte';
-  import { onDestroy } from 'svelte';
   import FieldInput from './FieldInput.svelte';
   import Provenance from './Provenance.svelte';
   import Revisions from './Revisions.svelte';
-  import { ApiError, api, message, type DocumentView, type Format, type HojaRecord, type SectionConfig, type TypeConfig } from './lib/api';
+  import { ApiError, api, message, type DocumentView, type Format, type HojaRecord, type PreviewPages, type SectionConfig, type TypeConfig } from './lib/api';
+  import { saveBlob } from './lib/download';
+  import { omitted, pageImages } from './lib/preview';
   import { eligible, formOf, href, included, move, patch, recordLabel, titleOf, when } from './lib/views';
 
   let { id, config, configs, onchange, nav }: { id: string; config: TypeConfig; configs: Record<string, TypeConfig>; onchange: () => void; nav?: Snippet } = $props();
@@ -23,9 +24,10 @@
   let error = $state('');
   let notice = $state('');
   let busy = $state(false);
-  let previewUrl = $state('');
+  let pages = $state<PreviewPages | null>(null);
   let previewError = $state('');
   let previewing = $state(false);
+  let downloading = $state(false);
   let tab = $state<'provenance' | 'pdf'>('provenance');
 
   const doc = $derived(view?.document ?? null);
@@ -74,15 +76,24 @@
     finally { busy = false; }
   }
 
+  // The preview is page images: Chrome runs no PDF viewer in a sandboxed
+  // frame, which is how Tracon shows this page. The PDF itself downloads.
   async function preview() {
     previewing = true;
     try {
-      const blob = await api.preview(id);
-      if (previewUrl) URL.revokeObjectURL(previewUrl);
-      previewUrl = URL.createObjectURL(blob);
+      pages = await api.previewPages(id);
       previewError = '';
     } catch (e) { previewError = message(e, 'Could not render the preview.'); }
     finally { previewing = false; }
+  }
+
+  async function downloadPdf() {
+    downloading = true;
+    try {
+      saveBlob(await api.preview(id), view?.exports.find(f => f.format === 'pdf')?.filename ?? 'preview.pdf');
+      previewError = '';
+    } catch (e) { previewError = message(e, 'Could not render the PDF.'); }
+    finally { downloading = false; }
   }
 
   function saveFields(event: SubmitEvent) {
@@ -125,7 +136,6 @@
   }
 
   $effect(() => { void id; load(); });
-  onDestroy(() => { if (previewUrl) URL.revokeObjectURL(previewUrl); });
 </script>
 
 {#if doc && view}
@@ -253,7 +263,7 @@
         <div class="segmented" role="tablist">
           <button role="tab" aria-selected={tab === 'provenance'} class:on={tab === 'provenance'} onclick={() => tab = 'provenance'}>Provenance</button>
           {#if view.has_template}
-            <button role="tab" aria-selected={tab === 'pdf'} class:on={tab === 'pdf'} onclick={() => { tab = 'pdf'; if (!previewUrl) preview(); }}>PDF</button>
+            <button role="tab" aria-selected={tab === 'pdf'} class:on={tab === 'pdf'} onclick={() => { tab = 'pdf'; if (!pages) preview(); }}>PDF</button>
           {/if}
         </div>
         {#if tab === 'pdf'}<button class="btn" onclick={preview} disabled={previewing}>{previewing ? 'Rendering…' : 'Refresh'}</button>{/if}
@@ -263,10 +273,13 @@
       {:else}
         <p class="hint">A layout check. Read the words in Provenance.</p>
         {#if previewError}<pre class="error">{previewError}</pre>{/if}
-        {#if previewUrl}
-          <iframe title="PDF preview" src={previewUrl}></iframe>
-          <!-- Inside Tracon the page is framed and may not show PDFs; the file still downloads. -->
-          <a class="lnk" href={previewUrl} download={view.exports.find(f => f.format === 'pdf')?.filename ?? 'preview.pdf'}>Download this PDF</a>
+        {#if pages}
+          {@const left = omitted(pages)}
+          {#if left}<p class="hint">{left}</p>{/if}
+          <div class="pages">
+            {#each pageImages(pages) as page, i (i)}<img src={page.src} alt={page.alt} />{/each}
+          </div>
+          <button class="lnk" onclick={downloadPdf} disabled={downloading}>{downloading ? 'Rendering…' : 'Download this PDF'}</button>
         {/if}
       {/if}
     </aside>

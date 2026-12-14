@@ -1,8 +1,9 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import { Banner } from '@tracon/ui/svelte';
-  import { onDestroy } from 'svelte';
-  import { api, message, type HojaDocument, type TemplateChange, type TemplateStatus, type TypeChange, type TypeStatus } from './lib/api';
+  import { api, message, type HojaDocument, type PreviewPages, type TemplateChange, type TemplateStatus, type TypeChange, type TypeStatus } from './lib/api';
+  import { saveBlob } from './lib/download';
+  import { omitted, pageImages } from './lib/preview';
   import { collapse, lineDiff, titleOf, when } from './lib/views';
 
   let { types, typesError, templates, templatesError, onchange, nav }: {
@@ -23,9 +24,10 @@
   let previewType = $state('');
   let previewSource = $state('');
   let previewDocs = $state<HojaDocument[]>([]);
-  let previewUrl = $state('');
+  let pages = $state<PreviewPages | null>(null);
   let previewError = $state('');
   let previewing = $state(false);
+  let downloading = $state(false);
 
   const stateText: Record<TypeStatus['state'], string> = {
     accepted: 'accepted',
@@ -77,22 +79,32 @@
   }
 
   function clearPreview() {
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
-    previewUrl = '';
+    pages = null;
     previewError = '';
   }
 
+  // Page images rather than a framed PDF: Chrome runs no PDF viewer in a
+  // sandboxed frame, which is how Tracon shows this page.
   async function renderPreview() {
     if (!openTemplate?.file_hash || !previewType) return;
     previewing = true;
     try {
-      const blob = await api.templatePreview(openTemplate.path, openTemplate.file_hash, previewType, previewSource || undefined);
+      const next = await api.templatePreviewPages(openTemplate.path, openTemplate.file_hash, previewType, previewSource || undefined);
       clearPreview();
-      previewUrl = URL.createObjectURL(blob);
+      pages = next;
     } catch (e) {
       clearPreview();
       previewError = message(e, 'Could not render the preview.');
     } finally { previewing = false; }
+  }
+
+  async function downloadPdf() {
+    if (!openTemplate?.file_hash || !previewType) return;
+    downloading = true;
+    try {
+      saveBlob(await api.templatePreview(openTemplate.path, openTemplate.file_hash, previewType, previewSource || undefined), 'template-preview.pdf');
+    } catch (e) { previewError = message(e, 'Could not render the PDF.'); }
+    finally { downloading = false; }
   }
 
   async function acceptTemplate() {
@@ -112,7 +124,6 @@
     return bytes < 1024 ? `${bytes} bytes` : `${(bytes / 1024).toFixed(1)} KiB`;
   }
 
-  onDestroy(clearPreview);
 </script>
 
 <header class="phead">
@@ -223,9 +234,13 @@
         </div>
         <p class="hint">Rendered with every other template as accepted, and with the type file as it is on disk.</p>
         {#if previewError}<pre class="error">{previewError}</pre>{/if}
-        {#if previewUrl}
-          <iframe title="Template preview" src={previewUrl}></iframe>
-          <a class="lnk" href={previewUrl} download="template-preview.pdf">Download this PDF</a>
+        {#if pages}
+          {@const left = omitted(pages)}
+          {#if left}<p class="hint">{left}</p>{/if}
+          <div class="pages">
+            {#each pageImages(pages) as page, i (i)}<img src={page.src} alt={page.alt} />{/each}
+          </div>
+          <button class="lnk" onclick={downloadPdf} disabled={downloading}>{downloading ? 'Rendering…' : 'Download this PDF'}</button>
         {/if}
       </div>
     </div>

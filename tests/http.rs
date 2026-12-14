@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use base64::Engine as _;
 use hoja::{
     config::Workspace,
     http::{self, App},
@@ -394,6 +395,11 @@ async fn exports_land_in_out_with_draft_names() {
             .await;
         assert_eq!(status, 200, "{pdf}");
         assert_eq!(pdf["pdf"], true);
+        let (status, pages) = server
+            .send(server.person("GET", &format!("/api/documents/{id}/preview/pages"), ""))
+            .await;
+        assert_eq!(status, 200, "{pages}");
+        assert_png_pages(&pages);
     } else {
         eprintln!("typst is not on PATH; skipping the PDF preview check");
     }
@@ -431,14 +437,18 @@ async fn templates_are_previewed_before_acceptance_and_approval_needs_the_shown_
             .unwrap()
             .contains("not been accepted")
     );
+    let (status, refused) = server
+        .send(server.person("GET", &format!("/api/documents/{id}/preview/pages"), ""))
+        .await;
+    assert_eq!(status, 400, "{refused}");
 
     // The preview renders exactly the bytes the person is about to accept.
     let stale =
         json!({"path": "status-report.typ", "hash": "stale", "type": "status-report"}).to_string();
-    let (status, _) = server
-        .send(server.person("POST", "/api/templates/preview", &stale))
-        .await;
-    assert_eq!(status, 409);
+    for route in ["/api/templates/preview", "/api/templates/preview/pages"] {
+        let (status, _) = server.send(server.person("POST", route, &stale)).await;
+        assert_eq!(status, 409, "{route}");
+    }
     let (_, change) = server
         .send(server.person("GET", "/api/templates/change?path=status-report.typ", ""))
         .await;
@@ -474,6 +484,11 @@ async fn templates_are_previewed_before_acceptance_and_approval_needs_the_shown_
                 .await;
             assert_eq!(status, 200, "{pdf}");
             assert_eq!(pdf["pdf"], true);
+            let (status, pages) = server
+                .send(server.person("POST", "/api/templates/preview/pages", &body.to_string()))
+                .await;
+            assert_eq!(status, 200, "{pages}");
+            assert_png_pages(&pages);
         }
     }
     let accept = json!({"path": "status-report.typ", "hash": hash}).to_string();
@@ -583,6 +598,11 @@ async fn example_templates_render_from_samples_and_placeholders() {
                 .await;
             assert_eq!(status, 200, "{path} (samples: {with_samples}): {pdf}");
             assert_eq!(pdf["pdf"], true);
+            let (status, pages) = server
+                .send(server.person("POST", "/api/templates/preview/pages", &body))
+                .await;
+            assert_eq!(status, 200, "{path} (samples: {with_samples}): {pages}");
+            assert_png_pages(&pages);
         }
     }
 }
@@ -776,6 +796,25 @@ fn named<'a>(list: &'a Value, key: &str, name: &str) -> &'a Value {
         .iter()
         .find(|v| v[key] == name)
         .unwrap_or_else(|| panic!("no {name} in {list}"))
+}
+
+/// A page-images preview with every page there, each a PNG, at the
+/// sharpest resolution (the examples are far under the budget).
+fn assert_png_pages(answer: &Value) {
+    let pages = answer["pages"].as_array().unwrap();
+    assert!(!pages.is_empty(), "{answer}");
+    assert_eq!(answer["page_count"], pages.len(), "{answer}");
+    assert_eq!(answer["ppi"], 144, "{answer}");
+    let mut total = 0;
+    for page in pages {
+        let page = page.as_str().unwrap();
+        total += page.len();
+        let png = base64::engine::general_purpose::STANDARD
+            .decode(page)
+            .unwrap();
+        assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"), "not a PNG");
+    }
+    assert!(total <= http::PREVIEW_PAGES_BUDGET);
 }
 
 fn which(binary: &str) -> bool {

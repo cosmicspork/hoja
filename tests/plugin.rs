@@ -645,6 +645,13 @@ async fn pdfs_render_with_typst_found_without_a_path() {
     let (status, pdf) = plugin.person("POST", "/api/templates/preview", &body).await;
     assert_eq!(status, 200, "{pdf}");
     assert_eq!(pdf["pdf"], true, "{pdf}");
+    // And as page images, for the framed page.
+    let (status, pages) = plugin
+        .person("POST", "/api/templates/preview/pages", &body)
+        .await;
+    assert_eq!(status, 200, "{pages}");
+    assert_eq!(pages["page_count"], 1, "{pages}");
+    assert_eq!(pages["pages"].as_array().unwrap().len(), 1, "{pages}");
 }
 
 /// The release archive ships `bin/typst` beside `bin/hoja`; with no
@@ -1578,7 +1585,12 @@ async fn a_read_copy_refuses_every_write_and_writes_nothing() {
         .iter()
         .filter(|(m, p)| {
             m != axum::http::Method::GET
-                && !["/api/markdown", "/api/templates/preview"].contains(&p.as_str())
+                && ![
+                    "/api/markdown",
+                    "/api/templates/preview",
+                    "/api/templates/preview/pages",
+                ]
+                .contains(&p.as_str())
         })
         .count();
     assert_eq!(page.len(), writes_served);
@@ -1587,6 +1599,11 @@ async fn a_read_copy_refuses_every_write_and_writes_nothing() {
         .person("POST", "/api/markdown", "{\"text\":\"*hi*\"}")
         .await;
     assert_eq!(status, 200, "{preview}");
+    for route in ["/api/templates/preview", "/api/templates/preview/pages"] {
+        let body = json!({"path": "status-report.typ", "hash": "x", "type": "status-report"});
+        let (_, answer) = reader.person("POST", route, &body.to_string()).await;
+        assert_ne!(answer["error"], "read_only", "{route}: {answer}");
+    }
 
     // And the agent API on agent_listen.
     let agent = || vec![("X-Hoja-Agent", "claude".to_string())];

@@ -135,6 +135,9 @@ export interface DocumentView {
   revisions: Revision[];
   provenance: Provenance;
 }
+/** A PDF's pages as PNG images (base64), sharpest at `ppi` that fits what a
+ *  Tracon relay sends; pages past the budget are left out of `pages`. */
+export interface PreviewPages { ppi: number; page_count: number; pages: string[] }
 export type Action = 'record.create' | 'record.update' | 'document.create' | 'document.update' | 'document.select';
 export interface Approval {
   id: string;
@@ -206,6 +209,8 @@ export const api = {
   acceptTemplate: (path: string, hash: string) => request<unknown>('api/templates/accept', json('POST', { path, hash })),
   templatePreview: async (path: string, hash: string, type: string, document?: string) =>
     (await send('api/templates/preview', json('POST', { path, hash, type, ...(document ? { document } : {}) }))).blob(),
+  templatePreviewPages: (path: string, hash: string, type: string, document?: string) =>
+    request<PreviewPages>('api/templates/preview/pages', json('POST', { path, hash, type, ...(document ? { document } : {}) })),
 
   records: (type?: string, kind?: string) => request<HojaRecord[]>(`api/records${query({ type, kind })}`),
   record: (rid: string) => request<{ record: HojaRecord; revisions: Revision[] }>(`api/records/${id(rid)}`),
@@ -222,6 +227,7 @@ export const api = {
     applied<HojaDocument>(`api/documents/${id(did)}/sections/${id(section)}`, json('PUT', { version, record_ids })),
   approve: (did: string, version: number, hash: string) => request<HojaDocument>(`api/documents/${id(did)}/approve`, json('POST', { version, hash })),
   preview: async (did: string) => (await send(`api/documents/${id(did)}/preview.pdf`)).blob(),
+  previewPages: (did: string) => request<PreviewPages>(`api/documents/${id(did)}/preview/pages`),
   exportDocument: (did: string, format: Format) => request<{ path: string; filename: string; approved: boolean }>(`api/documents/${id(did)}/export`, json('POST', { format })),
 
   markdown: (text: string) => request<{ html: string }>('api/markdown', json('POST', { text })),
