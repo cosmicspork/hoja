@@ -126,6 +126,14 @@ const PERSON_ROUTES: &[(&str, &str, Person)] = &[
     ),
     ("POST", "/api/documents/{id}/export", Tool("document_build")),
     (
+        "GET",
+        "/api/documents/{id}/download",
+        Excluded(
+            "The export's bytes for the person's browser to save. Agents build into out/ \
+             with document_build.",
+        ),
+    ),
+    (
         "POST",
         "/api/markdown",
         Excluded("The prose editor's live preview in the page."),

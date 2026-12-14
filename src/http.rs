@@ -467,6 +467,54 @@ async fn export(app: &App, id: String, format: Format) -> ApiResult {
     })))
 }
 
+/// The export as a file for the person's browser to save, under the same
+/// name `out/` would get. It writes nothing: inside Tracon the page may be
+/// on another machine than the node that owns the data, so a file in that
+/// node's `out/` is out of the person's reach, and a read is served by a
+/// read copy as well.
+async fn download(
+    State(app): State<App>,
+    Path(id): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    let format = q
+        .get("format")
+        .and_then(|f| serde_json::from_value::<Format>(Value::String(f.clone())).ok());
+    let Some(format) = format else {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            "Name the format to download: ?format=pdf, md or html.",
+        );
+    };
+    let (resolved, bytes) = match rendered(&app, id, format).await {
+        Ok(rendered) => rendered,
+        Err(response) => return response,
+    };
+    let content_type = match format {
+        Format::Pdf => "application/pdf",
+        Format::Md => "text/markdown; charset=utf-8",
+        Format::Html => "text/html; charset=utf-8",
+    };
+    // The same name `out/` would get. It holds only ASCII letters, digits,
+    // `.`, `-` and `_` (`render::filename`), so it needs no escaping here.
+    let filename = render::filename(
+        &resolved,
+        app.workspace.config.owner.as_deref(),
+        &today(),
+        format,
+    );
+    let disposition = format!("attachment; filename=\"{filename}\"");
+    (
+        [
+            (header::CONTENT_TYPE, content_type.to_string()),
+            (header::CONTENT_DISPOSITION, disposition),
+        ],
+        bytes,
+    )
+        .into_response()
+}
+
 // ---- person ---------------------------------------------------------------
 
 async fn state(State(app): State<App>) -> ApiResult {
@@ -1017,6 +1065,7 @@ pub fn person_api() -> Api {
         .get("/api/documents/{id}/preview.pdf", preview)
         .get("/api/documents/{id}/preview/pages", preview_pages)
         .post("/api/documents/{id}/export", person_export)
+        .get("/api/documents/{id}/download", download)
         .post("/api/markdown", markdown_preview)
         .get("/api/approvals", approvals)
         .post("/api/approvals/{id}/decide", decide)

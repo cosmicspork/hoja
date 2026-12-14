@@ -174,9 +174,14 @@ async function send(path: string, init: RequestInit = {}): Promise<Response> {
     let code = 'internal_error';
     let message = `Request failed (${response.status})`;
     try {
-      const body = await response.json() as { error?: string; message?: string };
-      code = body.error ?? code;
-      message = body.message ?? message;
+      const body = await response.json() as { error?: string | { message?: string }; message?: string };
+      if (typeof body.error === 'string') {
+        code = body.error;
+        message = body.message ?? message;
+      } else if (body.error?.message) {
+        // Tracon's own answer, such as a relayed file too large to send.
+        message = body.error.message;
+      }
     } catch { /* retain safe status text */ }
     throw new ApiError(code, message, response.status);
   }
@@ -200,6 +205,11 @@ const query = (params: Record<string, string | undefined>) => {
   const search = new URLSearchParams(Object.entries(params).filter(([, v]) => v) as [string, string][]).toString();
   return search ? `?${search}` : '';
 };
+
+/** The file name in a `Content-Disposition: attachment; filename="..."`. */
+export function attachmentName(disposition: string | null): string | null {
+  return disposition?.match(/filename="([^"]+)"/)?.[1] ?? null;
+}
 
 export const api = {
   state: () => request<AppState>('api/state'),
@@ -229,6 +239,11 @@ export const api = {
   preview: async (did: string) => (await send(`api/documents/${id(did)}/preview.pdf`)).blob(),
   previewPages: (did: string) => request<PreviewPages>(`api/documents/${id(did)}/preview/pages`),
   exportDocument: (did: string, format: Format) => request<{ path: string; filename: string; approved: boolean }>(`api/documents/${id(did)}/export`, json('POST', { format })),
+  /** The export as a file to save, named as the server names it. */
+  download: async (did: string, format: Format) => {
+    const response = await send(`api/documents/${id(did)}/download${query({ format })}`);
+    return { blob: await response.blob(), filename: attachmentName(response.headers.get('Content-Disposition')) };
+  },
 
   markdown: (text: string) => request<{ html: string }>('api/markdown', json('POST', { text })),
 
