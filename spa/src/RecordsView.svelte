@@ -1,11 +1,11 @@
 <script lang="ts">
   import { Banner, Empty } from '@tracon/ui/svelte';
   import { ICON } from '@tracon/ui/icons';
-  import type { Snippet } from 'svelte';
+  import { tick, type Snippet } from 'svelte';
   import FieldInput from './FieldInput.svelte';
   import Revisions from './Revisions.svelte';
   import { api, message, type HojaRecord, type Revision, type TypeConfig } from './lib/api';
-  import { age, authorText, filterRecords, formOf, href, lastReviewed, patch, recordLabel, titleOf, valueDiff, when } from './lib/views';
+  import { age, authorText, filterRecords, focusInvalid, formOf, formValues, fromForm, isEmpty, missingRequired, href, lastReviewed, patch, recordLabel, titleOf, valueDiff, when } from './lib/views';
 
   let { typeName, kind, config, selectedId, onchange, nav }: {
     nav?: Snippet;
@@ -52,6 +52,7 @@
   }
 
   async function open(id: string | undefined) {
+    missing = [];
     creating = false;
     if (!id) { current = null; revisions = []; return; }
     try {
@@ -63,7 +64,11 @@
     } catch (e) { error = message(e, 'Could not load the record.'); }
   }
 
+  // Fields left empty at the last press of Save; a mark clears once its field holds a value.
+  let missing = $state<string[]>([]);
+
   function startNew() {
+    missing = [];
     current = null;
     revisions = [];
     creating = true;
@@ -83,8 +88,15 @@
     } finally { busy = false; }
   }
 
-  function save(event: SubmitEvent) {
+  async function save(event: SubmitEvent) {
     event.preventDefault();
+    const formEl = event.currentTarget as HTMLFormElement;
+    missing = missingRequired(kindConfig.fields, formValues(kindConfig.fields, form));
+    if (missing.length) {
+      await tick();
+      focusInvalid(formEl);
+      return;
+    }
     act(async () => {
       if (creating) {
         const record = await api.createRecord(typeName, kind, patch(kindConfig.fields, {}, form));
@@ -182,7 +194,8 @@
         </div>
         <div class="fields">
           {#each Object.entries(kindConfig.fields) as [name, field] (name)}
-            <FieldInput {name} {field} {config} records={all} bind:value={form[name]} disabled={busy} />
+            <FieldInput {name} {field} {config} records={all} bind:value={form[name]} disabled={busy}
+              invalid={missing.includes(name) && isEmpty(fromForm(field, form[name] ?? ''))} />
           {/each}
         </div>
         <div class="form-actions">

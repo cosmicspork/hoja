@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Snippet } from 'svelte';
+  import { tick, type Snippet } from 'svelte';
   import { Banner, Empty, Row, SideButton } from '@tracon/ui/svelte';
   import FieldInput from './FieldInput.svelte';
   import Provenance from './Provenance.svelte';
@@ -7,7 +7,7 @@
   import { ApiError, api, message, type DocumentView, type Format, type HojaRecord, type PreviewPages, type SectionConfig, type TypeConfig } from './lib/api';
   import { saveBlob } from './lib/download';
   import { omitted, pageImages } from './lib/preview';
-  import { eligible, formOf, href, included, move, patch, recordLabel, titleOf, when } from './lib/views';
+  import { eligible, focusInvalid, formOf, formValues, fromForm, href, isEmpty, missingRequired, included, move, patch, recordLabel, titleOf, when } from './lib/views';
 
   let { id, config, configs, onchange, nav }: { id: string; config: TypeConfig; configs: Record<string, TypeConfig>; onchange: () => void; nav?: Snippet } = $props();
 
@@ -96,9 +96,22 @@
     finally { downloading = false; }
   }
 
-  function saveFields(event: SubmitEvent) {
+  // Fields left empty at the last press of Save; a mark clears once its field holds a value.
+  let missing = $state<string[]>([]);
+  let titleChecked = $state(false);
+  const titleMissing = $derived(titleChecked && !title.trim());
+
+  async function saveFields(event: SubmitEvent) {
     event.preventDefault();
     if (!doc) return;
+    const formEl = event.currentTarget as HTMLFormElement;
+    titleChecked = true;
+    missing = missingRequired(config.document.fields, formValues(config.document.fields, form));
+    if (missing.length || !title.trim()) {
+      await tick();
+      focusInvalid(formEl);
+      return;
+    }
     const d = doc;
     act(() => api.updateDocument(d.id, d.version, title, patch(config.document.fields, d.fields, form)));
   }
@@ -190,10 +203,13 @@
         <div class="fields">
           <div class="field">
             <label class="lbl-caps flabel" for="doc-title">Title <span class="required">*</span></label>
-            <input class="input" id="doc-title" bind:value={title} disabled={busy} />
+            <input class="input" id="doc-title" bind:value={title} disabled={busy}
+              aria-invalid={titleMissing ? 'true' : undefined} aria-describedby={titleMissing ? 'doc-title-note' : undefined} />
+            {#if titleMissing}<small class="note crit" id="doc-title-note">Required.</small>{/if}
           </div>
           {#each Object.entries(config.document.fields) as [name, field] (name)}
-            <FieldInput {name} {field} {config} {records} bind:value={form[name]} disabled={busy} />
+            <FieldInput {name} {field} {config} {records} bind:value={form[name]} disabled={busy}
+              invalid={missing.includes(name) && isEmpty(fromForm(field, form[name] ?? ''))} />
           {/each}
         </div>
         <div class="form-actions">

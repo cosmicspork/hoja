@@ -98,6 +98,29 @@ export function patch(fields: Record<string, FieldConfig>, current: Fields, form
   return out;
 }
 
+/** Whether a value counts as missing: nothing, blank text, or an empty list. */
+export function isEmpty(value: unknown): boolean {
+  if (value === undefined || value === null) return true;
+  if (typeof value === 'string') return value.trim() === '';
+  if (Array.isArray(value)) return value.length === 0;
+  return false;
+}
+
+/** The required fields whose value is empty, in declared order. */
+export function missingRequired(fields: Record<string, FieldConfig>, values: Record<string, unknown>): string[] {
+  return Object.entries(fields).filter(([name, field]) => field.required && isEmpty(values[name])).map(([name]) => name);
+}
+
+/** A form's controls read back as values, for missingRequired. */
+export function formValues(fields: Record<string, FieldConfig>, form: Record<string, string | boolean>): Record<string, Value | null> {
+  return Object.fromEntries(Object.entries(fields).map(([name, field]) => [name, fromForm(field, form[name] ?? '')]));
+}
+
+/** Moves focus to the first control marked invalid in a form. */
+export function focusInvalid(root: Element | null | undefined): void {
+  root?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+}
+
 export function formOf(fields: Record<string, FieldConfig>, values: Fields): Record<string, string | boolean> {
   return Object.fromEntries(Object.entries(fields).map(([name, field]) => [name, toForm(field, values[name])]));
 }

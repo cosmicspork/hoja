@@ -4,7 +4,9 @@
 
   // A Markdown text field: a textarea that grows with its text, and a live
   // preview rendered by hoja's own parser, the one that feeds the templates.
-  let { id, value = $bindable(), disabled = false }: { id: string; value: string | boolean; disabled?: boolean } = $props();
+  let { id, value = $bindable(), disabled = false, invalid = false, describedby }: {
+    id: string; value: string | boolean; disabled?: boolean; invalid?: boolean; describedby?: string;
+  } = $props();
 
   const text = $derived(typeof value === 'string' ? value : '');
 
@@ -30,7 +32,8 @@
 </script>
 
 <div class="prose-editor" class:split={previewing}>
-  <textarea class="input" {id} {rows} value={text} oninput={e => value = e.currentTarget.value} {disabled} spellcheck="true"></textarea>
+  <textarea class="input" {id} {rows} value={text} oninput={e => value = e.currentTarget.value} {disabled} spellcheck="true"
+    aria-invalid={invalid ? 'true' : undefined} aria-describedby={describedby}></textarea>
   {#if previewing}
     <div class="prose-preview" aria-live="polite">
       {#if previewError}<p class="error">{previewError}</p>{:else if html}{@html html}{:else}<p class="muted">Nothing to preview.</p>{/if}
