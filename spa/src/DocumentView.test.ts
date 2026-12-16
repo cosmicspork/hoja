@@ -100,3 +100,28 @@ test('the PDF downloads under its export name', async () => {
   expect(requests).toContain('api/documents/d1/preview.pdf');
   expect(saved).toEqual([{ href: 'blob:test/pdf', download: 'October-DRAFT.pdf' }]);
 });
+
+test('Save with a required field empty sends nothing and marks the field', async () => {
+  const required: TypeConfig = { ...config, document: { fields: { period: { type: 'string', required: true, person_only: false } }, sections: [] } };
+  mounted = mount(DocumentView, { target, props: { id: 'd1', config: required, configs: { report: required }, onchange: () => {} } });
+  await settle();
+  const title = target.querySelector('#doc-title') as HTMLInputElement;
+  title.value = 'November';
+  title.dispatchEvent(new Event('input', { bubbles: true }));
+  await settle();
+  const before = requests.length;
+  button('Save').click();
+  await settle();
+  expect(requests.length).toBe(before);
+  const period = target.querySelector('[aria-invalid="true"]') as HTMLInputElement;
+  expect(period).not.toBeNull();
+  expect(document.activeElement).toBe(period);
+  expect(document.getElementById(period.getAttribute('aria-describedby')!)?.textContent).toBe('Required.');
+  expect(button('Save').disabled).toBe(false);
+
+  period.value = '2026-11';
+  period.dispatchEvent(new Event('input', { bubbles: true }));
+  await settle();
+  expect(target.querySelector('[aria-invalid="true"]')).toBeNull();
+  expect(target.textContent).not.toContain('Required.');
+});

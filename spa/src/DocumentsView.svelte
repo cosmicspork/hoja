@@ -1,10 +1,10 @@
 <script lang="ts">
   import { Banner, Empty, LoadGate, SectionHeader } from '@tracon/ui/svelte';
   import { ICON } from '@tracon/ui/icons';
-  import type { Snippet } from 'svelte';
+  import { tick, type Snippet } from 'svelte';
   import FieldInput from './FieldInput.svelte';
   import { api, message, type Approval, type HojaDocument, type TypeStatus } from './lib/api';
-  import { age, authorText, formOf, href, patch, titleOf, when } from './lib/views';
+  import { age, authorText, focusInvalid, formOf, formValues, fromForm, href, isEmpty, missingRequired, patch, titleOf, when } from './lib/views';
 
   let { types, onchange, workspace = '', nav }: { types: TypeStatus[]; onchange: () => void; workspace?: string; nav?: Snippet } = $props();
 
@@ -47,13 +47,28 @@
     creating = true;
     newType = usable[0]?.name ?? '';
     newTitle = '';
+    missing = [];
+    titleChecked = false;
   }
 
-  $effect(() => { form = newConfig ? formOf(newConfig.document.fields, {}) : {}; });
+  $effect(() => { form = newConfig ? formOf(newConfig.document.fields, {}) : {}; missing = []; titleChecked = false; });
+
+  // Fields left empty at the last press of Create; a mark clears once its field holds a value.
+  let missing = $state<string[]>([]);
+  let titleChecked = $state(false);
+  const titleMissing = $derived(titleChecked && !newTitle.trim());
 
   async function create(event: SubmitEvent) {
     event.preventDefault();
     if (!newConfig) return;
+    const formEl = event.currentTarget as HTMLFormElement;
+    titleChecked = true;
+    missing = missingRequired(newConfig.document.fields, formValues(newConfig.document.fields, form));
+    if (missing.length || !newTitle.trim()) {
+      await tick();
+      focusInvalid(formEl);
+      return;
+    }
     busy = true;
     error = '';
     try {
@@ -91,14 +106,17 @@
       </div>
       <div class="field">
         <label class="lbl-caps flabel" for="new-title">Title <span class="required">*</span></label>
-        <input class="input" id="new-title" bind:value={newTitle} />
+        <input class="input" id="new-title" bind:value={newTitle}
+          aria-invalid={titleMissing ? 'true' : undefined} aria-describedby={titleMissing ? 'new-title-note' : undefined} />
+        {#if titleMissing}<small class="note crit" id="new-title-note">Required.</small>{/if}
       </div>
       {#each Object.entries(newConfig.document.fields) as [name, field] (name)}
-        <FieldInput {name} {field} config={newConfig} bind:value={form[name]} disabled={busy} />
+        <FieldInput {name} {field} config={newConfig} bind:value={form[name]} disabled={busy}
+          invalid={missing.includes(name) && isEmpty(fromForm(field, form[name] ?? ''))} />
       {/each}
     </div>
     <div class="form-actions">
-      <button class="btn p" type="submit" disabled={busy || !newTitle.trim()}>Create</button>
+      <button class="btn p" type="submit" disabled={busy}>Create</button>
       <button class="btn" type="button" onclick={() => creating = false}>Cancel</button>
     </div>
   </form>

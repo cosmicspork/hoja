@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { FieldConfig, HojaRecord, SectionConfig } from './api';
-import { age, collapse, kindGroups, sectionOf, eligible, included, fieldChanges, fromForm, href, lineDiff, move, parseRoute, patch, toForm, valueDiff, viaText, wordDiff } from './views';
+import { age, collapse, isEmpty, missingRequired, kindGroups, sectionOf, eligible, included, fieldChanges, fromForm, href, lineDiff, move, parseRoute, patch, toForm, valueDiff, viaText, wordDiff } from './views';
 
 const text: FieldConfig = { type: 'text', required: false, person_only: false };
 const tags: FieldConfig = { type: 'tags', required: false, person_only: false };
@@ -150,5 +150,24 @@ describe('framed navigation', () => {
     expect(age('2026-03-14T11:35:00Z', now)).toBe('25m');
     expect(age('2026-03-10T12:00:00Z', now)).toBe('4d');
     expect(age(null, now)).toBe('');
+  });
+});
+
+describe('missingRequired', () => {
+  const need = (type: FieldConfig['type']): FieldConfig => ({ type, required: true, person_only: false });
+  const fields: Record<string, FieldConfig> = { period: need('string'), note: text, project: need('ref'), tags: need('tags'), done: need('bool') };
+
+  test('names the empty required fields in declared order', () => {
+    expect(missingRequired(fields, {})).toEqual(['period', 'project', 'tags', 'done']);
+    expect(missingRequired(fields, { period: '  ', project: null, tags: [], done: undefined })).toEqual(['period', 'project', 'tags', 'done']);
+  });
+
+  test('leaves out fields that hold a value and fields that are not required', () => {
+    expect(missingRequired(fields, { period: '2026-11', project: 'r1', tags: ['a'], done: false, note: '' })).toEqual([]);
+  });
+
+  test('isEmpty counts blank text and empty lists, not false or zero', () => {
+    expect([undefined, null, '', ' \n', []].every(isEmpty)).toBe(true);
+    expect([false, 0, 'x', ['a']].some(isEmpty)).toBe(false);
   });
 });
