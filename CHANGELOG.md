@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.11.1](https://github.com/cosmicspork/hoja/compare/v0.11.0...v0.11.1) (2026-12-16)
+
+
+### Bug Fixes
+
+* **spa:** check required fields before sending a form ([#56](https://github.com/cosmicspork/hoja/issues/56)) ([725511d](https://github.com/cosmicspork/hoja/commit/725511d6f052dc05130915fa135a13234d638fba))
+* **spa:** cut captions and hints that narrate the page ([#52](https://github.com/cosmicspork/hoja/issues/52)) ([4cc7bc5](https://github.com/cosmicspork/hoja/commit/4cc7bc5cae811cfd1f1a7e4665f6c49ce01cc54f))
+* **spa:** list types and templates as rows, and mark only the files that need you ([#53](https://github.com/cosmicspork/hoja/issues/53)) ([7d9390a](https://github.com/cosmicspork/hoja/commit/7d9390ad4003ed6132d61d0a85846d565c3d20fa))
+* **spa:** make Markdown text fields fill their field's width ([#55](https://github.com/cosmicspork/hoja/issues/55)) ([4e3f272](https://github.com/cosmicspork/hoja/commit/4e3f272f707ef5537c290e6a53985d81ec25f783))
+* **spa:** mark records that wait for review, not the reviewed ones ([#54](https://github.com/cosmicspork/hoja/issues/54)) ([9ebe465](https://github.com/cosmicspork/hoja/commit/9ebe465c37e79f321898d78087b4487acc023147))
+* **spa:** set hoja's badges and sidebar headings in the text face ([#51](https://github.com/cosmicspork/hoja/issues/51)) ([affdb99](https://github.com/cosmicspork/hoja/commit/affdb99991d3a3c609eb74cfefa4ef952394b492))
+
 ## [0.11.0](https://github.com/cosmicspork/hoja/compare/v0.10.0...v0.11.0) (2026-12-14)
 
 
