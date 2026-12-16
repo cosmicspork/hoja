@@ -145,7 +145,7 @@
             <span class="rec">
               <span class="ti label">{recordLabel(config, record)}</span>
               <span class="qrow-meta">
-                {#if record.reviewed}<span class="chip solid ok">reviewed</span>{/if}
+                {#if !record.reviewed}<span class="chip solid">not reviewed</span>{/if}
                 <span class="badge author {record.created_by?.author}">{authorText(record.created_by)}</span>
                 {#each (record.fields.tags as string[] | undefined) ?? [] as tag (tag)}<span class="tag">{tag}</span>{/each}
               </span>
