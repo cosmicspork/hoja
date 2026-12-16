@@ -248,7 +248,7 @@
 {/each}
 
 {#if showDecided}
-  <SectionHeader variant="pill" class="subhead" detail={decided.length}>decided</SectionHeader>
+  <SectionHeader variant="pill" class="subhead" detail={decided.length}>Decided</SectionHeader>
   <ul class="decided">
     {#each decided as approval (approval.id)}
       <li>
