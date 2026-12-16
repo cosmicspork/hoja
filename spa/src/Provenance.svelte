@@ -33,7 +33,7 @@
       <span class="pv changed">changed since approval ({s.changed_words})</span>
       <span class="pv removed">removed ({s.removed_words})</span>
     {:else if approvedAt}
-      <span>Approved before hoja kept what you approved, so changes aren't marked.</span>
+      <span>Changes since this approval aren't marked.</span>
     {/if}
   </div>
 

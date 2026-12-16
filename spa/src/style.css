@@ -193,7 +193,7 @@ pre.lines .skip { display: block; color: var(--dim); font-style: italic; padding
 .prose-preview h2, .prose-preview h3, .prose-preview h4 { margin: 12px 0 6px; }
 .prose-preview blockquote { margin: 8px 0; padding-left: 12px; border-left: 3px solid var(--s3); color: var(--dim); }
 .prose-preview code { color: inherit; }
-.prose-tools { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+.prose-tools { display: flex; justify-content: flex-end; gap: 8px; align-items: center; }
 @media (max-width: 900px) { .prose-editor.split { grid-template-columns: 1fr; } }
 
 /* Diffs, as the kit's WordDiff draws them: what was taken out struck through

@@ -27,6 +27,7 @@
   let creating = $state(false);
 
   const records = $derived(filterRecords(all.filter(r => r.kind === kind), query));
+  const count = $derived(all.filter(r => r.kind === kind).length);
   // What changed since the person last marked this record reviewed: the
   // small diff to review, instead of rereading the whole record.
   const sinceReview = $derived.by(() => {
@@ -116,7 +117,7 @@
 </script>
 
 <header class="phead">
-  <h1 class="h4">{titleOf(kind, kindConfig)} <b>{titleOf(typeName, config)} · {all.filter(r => r.kind === kind).length} records</b></h1>
+  <h1 class="h4">{titleOf(kind, kindConfig)} <b>{titleOf(typeName, config)} · {count} {count === 1 ? 'record' : 'records'}</b></h1>
   <span class="grow"></span>
   <div class="actions">
     {#if kindConfig?.proposal_source}<span class="hint">Agents propose new {titleOf(kind, kindConfig).toLowerCase()} records as cards, citing their source in {titleOf(kindConfig.proposal_source, kindConfig.fields[kindConfig.proposal_source]).toLowerCase()}.</span>
@@ -192,14 +193,14 @@
             </button>
             <button type="button" class="lnk d" onclick={remove} disabled={busy}>Delete</button>
           {/if}
-          {#if current && dirty}<span class="hint">Saving clears the reviewed mark.</span>{/if}
+          {#if current?.reviewed && dirty}<span class="hint">Saving clears the reviewed mark.</span>{/if}
         </div>
       </form>
       {#if current}
         <Revisions {revisions} />
       {/if}
     {:else}
-      <p class="empty">Pick a record, or create one. Fields: {Object.keys(kindConfig.fields).map(n => titleOf(n, kindConfig.fields[n])).join(', ')}.</p>
+      <p class="empty">Pick a record, or create one.</p>
     {/if}
   </section>
 </div>
