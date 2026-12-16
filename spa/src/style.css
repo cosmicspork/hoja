@@ -188,6 +188,10 @@ pre.lines .skip { display: block; color: var(--dim); font-style: italic; padding
   .compare { grid-template-columns: 1fr; }
 }
 
+/* A Markdown field fills its field, as .field > .input does for the rest;
+   split, the textarea fills the first column. */
+.prose-editor { width: 100%; }
+.prose-editor > .input { width: 100%; box-sizing: border-box; }
 .prose-editor.split { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; }
 .prose-preview { background: var(--s2); border-radius: 4px; padding: 2px 14px; max-height: 70vh; overflow-y: auto; line-height: 1.5; }
 .prose-preview h2, .prose-preview h3, .prose-preview h4 { margin: 12px 0 6px; }
