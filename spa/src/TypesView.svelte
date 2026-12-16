@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import { Banner } from '@tracon/ui/svelte';
+  import { ICON } from '@tracon/ui/icons';
   import { api, message, type HojaDocument, type PreviewPages, type TemplateChange, type TemplateStatus, type TypeChange, type TypeStatus } from './lib/api';
   import { saveBlob } from './lib/download';
   import { omitted, pageImages } from './lib/preview';
@@ -124,6 +125,13 @@
     return bytes < 1024 ? `${bytes} bytes` : `${(bytes / 1024).toFixed(1)} KiB`;
   }
 
+
+  /** A row waits on you while its file is new or changed, and is critical once it is gone. */
+  function rowTone(state: string): string {
+    if (state === 'new' || state === 'changed') return 'tone-wait';
+    if (state === 'missing') return 'tone-crit';
+    return 'tone-none';
+  }
 </script>
 
 <header class="phead">
@@ -131,30 +139,35 @@
 </header>
 {@render nav?.()}
 
-<p class="hint">Type files and templates take effect only after you accept their exact contents here. Until then hoja keeps using the copies you accepted last. Accepting a template change returns every approved document it renders to draft.</p>
 {#if typesError}<Banner tone="crit" role="alert">{typesError}</Banner>{/if}
 {#if error}<Banner tone="crit" role="alert">{error}</Banner>{/if}
 
+<!-- One row each; amber while a file waits on you, red when it is gone.
+     Accepted is the normal state and carries no badge. -->
 <ul class="type-list">
   {#each types as t (t.name)}
-    <li class="card">
-      <div class="form-head">
-        <h2>{titleOf(t.name, t.config ?? undefined)} <code>{t.name}</code></h2>
-        <span class="badge {t.state === 'accepted' ? 'ok' : t.state === 'missing' ? 'bad' : 'warn'}">{stateText[t.state]}</span>
+    <li>
+      <div class="qrow gutter {rowTone(t.state)}">
+        <span class="age"></span>
+        <span class="gi" aria-hidden="true">{ICON.read}</span>
+        <span class="doc">
+          <span class="ti">{titleOf(t.name, t.config ?? undefined)} <code>{t.name}</code></span>
+          <span class="qrow-meta">
+            {#if t.state !== 'accepted'}<span class="badge {t.state === 'missing' ? 'bad' : 'warn'}">{stateText[t.state]}</span>{/if}
+            {#if t.config}
+              <span>First draft: {t.config.first_draft === 'human' ? 'yours' : 'an agent’s'} ·
+                kinds: {Object.keys(t.config.kinds).join(', ')} ·
+                exports: {t.config.exports.join(', ')}{#if t.config.template} · template: {t.config.template}{/if}{#if t.accepted_at} · accepted {when(t.accepted_at)}{/if}</span>
+            {/if}
+          </span>
+          {#if t.error}<pre class="error">{t.error}</pre>{/if}
+        </span>
+        <span class="side">
+          {#if t.state === 'new' || t.state === 'changed'}
+            <button class="btn" onclick={() => review(t.name)}>Review changes</button>
+          {/if}
+        </span>
       </div>
-      {#if t.config}
-        <p class="muted">
-          First draft: {t.config.first_draft === 'human' ? 'yours' : 'an agent’s'} ·
-          kinds: {Object.keys(t.config.kinds).join(', ')} ·
-          exports: {t.config.exports.join(', ')}
-          {#if t.config.template} · template: {t.config.template}{/if}
-          {#if t.accepted_at} · accepted {when(t.accepted_at)}{/if}
-        </p>
-      {/if}
-      {#if t.error}<pre class="error">{t.error}</pre>{/if}
-      {#if t.state === 'new' || t.state === 'changed'}
-        <button class="btn" onclick={() => review(t.name)}>Review changes</button>
-      {/if}
     </li>
   {:else}
     <li class="empty">No type files in this workspace's types/ directory.</li>
@@ -180,19 +193,24 @@
 {#if templatesError}<Banner tone="crit" role="alert">{templatesError}</Banner>{/if}
 <ul class="type-list">
   {#each templates as t (t.path)}
-    <li class="card">
-      <div class="form-head">
-        <h2><code>templates/{t.path}</code></h2>
-        <span class="badge {t.state === 'accepted' ? 'ok' : t.state === 'missing' ? 'bad' : 'warn'}">{stateText[t.state]}</span>
+    <li>
+      <div class="qrow gutter {rowTone(t.state)}">
+        <span class="age"></span>
+        <span class="gi" aria-hidden="true">{ICON.read}</span>
+        <span class="doc">
+          <span class="ti"><code>templates/{t.path}</code></span>
+          <span class="qrow-meta">
+            {#if t.state !== 'accepted'}<span class="badge {t.state === 'missing' ? 'bad' : 'warn'}">{stateText[t.state]}</span>{/if}
+            <span>{#if t.used_by.length}Renders {t.used_by.map(n => titleOf(n, types.find(x => x.name === n)?.config ?? undefined)).join(', ')}{:else}Not used by an accepted type{/if}{#if t.accepted_at} · accepted {when(t.accepted_at)}{/if}</span>
+          </span>
+          {#if t.error}<pre class="error">{t.error}</pre>{/if}
+        </span>
+        <span class="side">
+          {#if t.state === 'new' || t.state === 'changed'}
+            <button class="btn" onclick={() => reviewTemplate(t.path)}>Review changes</button>
+          {/if}
+        </span>
       </div>
-      <p class="muted">
-        {#if t.used_by.length}Renders {t.used_by.map(n => titleOf(n, types.find(x => x.name === n)?.config ?? undefined)).join(', ')}{:else}Not used by an accepted type{/if}
-        {#if t.accepted_at} · accepted {when(t.accepted_at)}{/if}
-      </p>
-      {#if t.error}<pre class="error">{t.error}</pre>{/if}
-      {#if t.state === 'new' || t.state === 'changed'}
-        <button class="btn" onclick={() => reviewTemplate(t.path)}>Review changes</button>
-      {/if}
     </li>
   {:else}
     <li class="empty">No files in this workspace's templates/ directory.</li>
@@ -204,6 +222,7 @@
     <div class="form-head">
       <h2>templates/{openTemplate.path}</h2>
       <div class="actions">
+        {#if openTemplate.used_by.length}<span class="hint">Accepting returns the approved documents it renders to draft.</span>{/if}
         <button class="btn p" onclick={acceptTemplate} disabled={busy || !!openTemplate.error || !openTemplate.file_hash}>Accept this file</button>
         <button class="lnk" onclick={() => { openTemplate = null; clearPreview(); }}>Close</button>
       </div>
