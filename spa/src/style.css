@@ -122,7 +122,7 @@ li.empty { list-style: none; }
 .doc-group { display: flex; flex-direction: column; gap: 6px; }
 .doc-group + .doc-group { margin-top: 16px; }
 .meta { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
-.type-list li + li { margin-top: 12px; }
+.type-list { display: flex; flex-direction: column; gap: 2px; }
 
 .revisions ol { list-style: none; padding: 0; margin: 8px 0 0; }
 .revisions li { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 6px 0; border-top: 1px solid var(--rule); }
