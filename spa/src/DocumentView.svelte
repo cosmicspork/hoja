@@ -208,11 +208,10 @@
         <section class="card section">
           <div class="form-head">
             <h2>{titleOf(section.name, section)}</h2>
-            <span class="muted">{titleOf(section.kind, source?.kinds[section.kind])} records{#if section.type} from the {titleOf(section.type, source)}{/if}{#if section.where}, where {Object.entries(section.where).map(([f, v]) => `${f} is ${v}`).join(' and ')}{/if}</span>
+            {#if section.type}<span class="muted">From the {titleOf(section.type, source)}</span>{/if}
           </div>
           {#if section.include === 'all'}
             {@const every = included(records, section, doc.type)}
-            <p class="muted">Holds every entry{#if section.sort}, ordered by {titleOf(section.sort, source?.kinds[section.kind]?.fields[section.sort])}{/if}. Add, edit or close entries on the records page.</p>
             <ol class="chosen">
               {#each every as record (record.id)}
                 <li>

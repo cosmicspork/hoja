@@ -173,7 +173,7 @@
 {/snippet}
 
 <header class="phead">
-  <h1 class="h4">Approvals <b>{pending.length} waiting on you · cards from agents</b></h1>
+  <h1 class="h4">Approvals <b>{pending.length} waiting on you</b></h1>
   <span class="grow"></span>
   <div class="actions">
     <button class="lnk" onclick={load}>Reload</button>
@@ -244,7 +244,7 @@
     </div>
   </article>
 {:else}
-  <Empty>No cards waiting. Agents' suggestions show up here.</Empty>
+  <Empty>No cards waiting.</Empty>
 {/each}
 
 {#if showDecided}
