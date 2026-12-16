@@ -107,7 +107,7 @@
 <LoadGate status={{ loaded, error: loadError }} what="documents" onretry={load}>
   {#each groups as group (group.name)}
     <section class="doc-group">
-      <SectionHeader variant="pill" detail={group.docs.length}>{group.title.toLowerCase()}</SectionHeader>
+      <SectionHeader variant="pill" detail={group.docs.length}>{group.title}</SectionHeader>
       <ul class="doc-list">
         {#each group.docs as doc (doc.id)}
           {@const waiting = suggestions.get(doc.id) ?? 0}
