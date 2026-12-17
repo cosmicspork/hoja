@@ -28,7 +28,7 @@ updates:
   - package-ecosystem: bun
     directory: /spa
     schedule:
-      interval: monthly
+      interval: daily
     commit-message:
       prefix: chore(deps)
     allow:
