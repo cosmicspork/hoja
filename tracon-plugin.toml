@@ -23,7 +23,7 @@
 # /home/linuxbrew/.linuxbrew/bin, /opt/homebrew/bin, /usr/local/bin or
 # /usr/bin. Markdown and HTML exports need nothing else.
 name = "hoja"
-version = "0.11.1"
+version = "0.11.2"
 contract = 1
 exec = ["bin/hoja", "serve"]
 node_methods = ["approval/request", "approval/status", "approval/withdraw"]
