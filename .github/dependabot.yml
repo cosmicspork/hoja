@@ -31,6 +31,13 @@ updates:
       interval: daily
     commit-message:
       prefix: chore(deps)
+    # The range already takes every 0.x release, so Dependabot only moves
+    # bun.lock: it cannot rewrite an npm alias's range in package.json.
+    versioning-strategy: lockfile-only
+    # Tracon releases about daily; take a release a day after it ships
+    # rather than after the default three days.
+    cooldown:
+      default-days: 1
     allow:
       - dependency-name: "@tracon/ui"
       - dependency-name: "@cosmicspork/tracon-ui"
