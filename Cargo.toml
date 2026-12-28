@@ -10,15 +10,13 @@ axum = "0.8"
 base64 = "0.23"
 chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4", features = ["derive", "env"] }
-ed25519-dalek = "3"
-hex = "0.4"
 indexmap = { version = "2", features = ["serde"] }
 listenfd = "1"
 mime_guess = "2"
 pulldown-cmark = { version = "0.13", default-features = false }
 regex = "1"
 reqwest = { version = "0.13", default-features = false, features = ["json"] }
-rusqlite = { version = "0.43.0", features = ["bundled", "backup"] }
+rusqlite = { version = "0.43.0", features = ["bundled"] }
 rust-embed = "8"
 schemars = "1"
 serde = { version = "1", features = ["derive"] }

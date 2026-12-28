@@ -1,6 +1,6 @@
 /* hoja's own layout on Tracon's look. The tokens, the reset and the shared
    primitives (.btn, .lnk, .banner, .empty, .segmented, .toggle, the controls
-   .input/.select/.field/.pick/.ck, .phead/.crumb, .card, .secnav and the
+   .input/.select/.field/.pick/.ck, .phead/.crumb, .card and the
    queue row .qrow with its answer .slots) come from @tracon/ui, imported first in main.ts; this file only places hoja's
    screens and styles what is hoja's alone.
 
@@ -51,17 +51,10 @@ code { color: var(--ink2); }
 .workspace { margin: 14px 10px 0; font-size: 12px; font-weight: 500; overflow: hidden; }
 .workspace span { color: var(--dim); font: 400 11.5px var(--mono); word-break: break-all; }
 
-/* The page owns the frame Tracon puts it in: its own padding, no margin. */
-/* The end clears Tracon's navigation mark on a phone: .page-end's inset on
-   top of the page's own padding (0px outside Tracon). */
-.content { margin-left: 220px; padding: 24px 24px calc(56px + var(--tracon-inset-bottom, 0px)); max-width: 1500px; }
-/* Framed, no sidebar: the page is the frame's, at its full width. */
-.framed .content { margin-left: 0; max-width: none; padding-top: 20px; }
+.content { margin-left: 220px; padding: 24px 24px 56px; max-width: 1500px; }
 .content .banner { margin: 0 0 12px; }
-/* The page head, then (framed) the section nav, then the page. */
 .content > .phead, .content > .crumb + .phead { margin-bottom: 10px; }
 .content > .crumb { margin-bottom: 6px; }
-.content > .secnav { margin-bottom: 14px; }
 .actions { display: flex; gap: 8px 14px; align-items: center; flex-wrap: wrap; }
 .status-line { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 
@@ -182,7 +175,7 @@ pre.lines .skip { display: block; color: var(--dim); font-style: italic; padding
 @media (max-width: 760px) {
   .sidebar { position: static; width: auto; }
   .nav.settings { margin-top: 8px; }
-  .content { margin-left: 0; padding: 16px 16px calc(40px + var(--tracon-inset-bottom, 0px)); }
+  .content { margin-left: 0; padding: 16px 16px 40px; }
   .split { grid-template-columns: 1fr; }
   .list-pane { position: static; }
   .compare { grid-template-columns: 1fr; }

@@ -1,39 +1,24 @@
-//! `hoja export --data <dir> --out <dir>`: the copy of hoja's data a Tracon
-//! node sends to the channel's other nodes when the plugin's data is
-//! replicated (`replica = "snapshot"`, Tracon 0.69).
-//!
-//! The copy is a workspace of its own, so a node serves it with `--data`
-//! alone: read-only on the nodes that hold a read copy, and as its own data
-//! on a node the data moves to. It holds:
+//! `hoja export --workspace <dir> --out <dir>`: a copy of a workspace, as a
+//! backup or to move it to another machine. The copy is a workspace of its
+//! own, which `hoja serve` takes as it is. It holds:
 //!
 //! - `hoja.sqlite3`, a consistent copy of the database taken with
 //!   `VACUUM INTO` (safe while `serve` runs), migrated to this build's
 //!   schema and left as one file with no `-wal` or `-shm` beside it. The
 //!   accepted types and templates are in it, so it is the source of truth.
 //! - `hoja.toml`, `types/`, `templates/`, `samples/` and `fonts/` as they
-//!   are on disk: the owner's name for file names, the files the Types page
-//!   compares with what was accepted, template previews' sample data, and
-//!   the fonts Typst renders with.
+//!   are on disk.
 //!
 //! It leaves out `out/` (rendered exports, which a build makes again),
-//! `plugin.toml` (the node's own settings: a workspace path, the Typst
-//! binary and `agent_listen` belong to the machine, not the data), SQLite's
-//! sidecar files, and anything else in the workspace, such as a `.git`.
-//! Entries whose names start with `.` and symbolic links are skipped.
-//!
-//! The data copied is the effective workspace: `plugin.toml`'s `workspace`
-//! when it names one, else the data directory itself.
+//! SQLite's sidecar files, and anything else in the workspace, such as a
+//! `.git`. Entries whose names start with `.` and symbolic links are skipped.
 
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 
 use crate::config::Workspace;
-use crate::plugin::{CONTRACT, PluginConfig};
 use crate::store::Store;
-
-/// The most the node sends of one export, packed.
-pub const MAX_EXPORT_BYTES: u64 = 64 << 20;
 
 /// The workspace's files the copy carries, besides the database.
 pub const FILES: &[&str] = &["hoja.toml"];
@@ -45,19 +30,13 @@ pub const DIRS: &[&str] = &["types", "templates", "samples", "fonts"];
 pub struct Exported {
     /// The data schema version: the copied database's `user_version`.
     pub schema: i64,
-    /// The bytes written, before the node packs them.
+    /// The bytes written.
     pub bytes: u64,
 }
 
-/// Copy the data behind `data` (its effective workspace) into `out`, which
-/// must be empty or missing.
-pub fn export(data: &Path, out: &Path) -> Result<Exported> {
-    if let Some(contract) = std::env::var("TRACON_CONTRACT")
-        .ok()
-        .filter(|c| c != CONTRACT)
-    {
-        bail!("TRACON_CONTRACT is {contract}; this build serves contract {CONTRACT}");
-    }
+/// Copy the workspace at `workspace` into `out`, which must be empty or
+/// missing.
+pub fn export(workspace: &Path, out: &Path) -> Result<Exported> {
     std::fs::create_dir_all(out).with_context(|| format!("creating {}", out.display()))?;
     if std::fs::read_dir(out)?.next().is_some() {
         bail!(
@@ -65,8 +44,7 @@ pub fn export(data: &Path, out: &Path) -> Result<Exported> {
             out.display()
         );
     }
-    let config = PluginConfig::load(data)?;
-    let workspace = Workspace::open(&config.workspace(data))?;
+    let workspace = Workspace::open(workspace)?;
     let root = &workspace.root;
     let schema = Store::export(&workspace.database(), &out.join("hoja.sqlite3"))?;
     let mut bytes = std::fs::metadata(out.join("hoja.sqlite3"))?.len();
@@ -82,14 +60,6 @@ pub fn export(data: &Path, out: &Path) -> Result<Exported> {
         if std::fs::symlink_metadata(&from).is_ok_and(|m| m.is_dir()) {
             bytes += copy_tree(&from, &out.join(name), name)?;
         }
-    }
-    if bytes > MAX_EXPORT_BYTES {
-        bail!(
-            "the copy of hoja's data is {} MiB, more than the {} MiB a Tracon node sends; \
-             fonts/ and templates/ are the usual cause",
-            bytes >> 20,
-            MAX_EXPORT_BYTES >> 20
-        );
     }
     Ok(Exported { schema, bytes })
 }

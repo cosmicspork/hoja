@@ -2,8 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-// A Tracon node serves this page under `/t/<token>/`, so every URL it uses
-// must be relative: an absolute `/api/...` or `/hoja.svg` would miss the prefix.
+// Every URL the page uses is relative, so it also works behind a proxy that
+// serves it under a path.
 const root = join(import.meta.dir, '..', '..');
 
 function sources(dir: string): string[] {

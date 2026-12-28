@@ -2,7 +2,7 @@
 //! Markdown/HTML export for report types.
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -488,12 +488,27 @@ impl std::fmt::Display for RenderError {
             Self::NoTypst(binary) => write!(
                 f,
                 "PDFs need the Typst compiler, and {binary} is not on this machine. Install it, \
-                 or name it with --typst (hoja serve) or `typst` in <data>/plugin.toml (as a \
-                 Tracon plugin). Markdown and HTML build without it."
+                 or name it with --typst. Markdown and HTML build without it."
             ),
             Self::Io(message) => f.write_str(message),
         }
     }
+}
+
+/// The `typst` the release archive puts next to the running hoja binary,
+/// when there is one.
+pub fn bundled_typst() -> Option<PathBuf> {
+    sibling_typst(&std::env::current_exe().ok()?)
+}
+
+/// The `typst` in the same directory as `exe`, after resolving symlinks, so
+/// a hoja linked onto `PATH` still finds the copy unpacked beside it.
+pub fn sibling_typst(exe: &Path) -> Option<PathBuf> {
+    let exe = std::fs::canonicalize(exe).unwrap_or_else(|_| exe.to_path_buf());
+    let typst = exe
+        .parent()?
+        .join(format!("typst{}", std::env::consts::EXE_SUFFIX));
+    typst.is_file().then_some(typst)
 }
 
 pub struct Typst {
@@ -623,7 +638,34 @@ impl Typst {
 
 #[cfg(test)]
 mod tests {
-    use super::sanitize;
+    use super::{sanitize, sibling_typst};
+
+    #[test]
+    fn the_bundled_typst_sits_next_to_hoja_through_symlinks() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("install/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let hoja = bin.join("hoja");
+        std::fs::write(&hoja, "").unwrap();
+        assert_eq!(sibling_typst(&hoja), None);
+
+        std::fs::write(bin.join("typst"), "").unwrap();
+        let typst = std::fs::canonicalize(bin.join("typst")).unwrap();
+        assert_eq!(sibling_typst(&hoja), Some(typst.clone()));
+
+        // hoja linked onto PATH elsewhere still finds the typst beside the
+        // real binary, not one beside the link.
+        let path_dir = dir.path().join("path");
+        std::fs::create_dir_all(&path_dir).unwrap();
+        let link = path_dir.join("hoja");
+        std::os::unix::fs::symlink(&hoja, &link).unwrap();
+        assert_eq!(sibling_typst(&link), Some(typst));
+
+        // A directory named typst is not a compiler.
+        std::fs::remove_file(bin.join("typst")).unwrap();
+        std::fs::create_dir(bin.join("typst")).unwrap();
+        assert_eq!(sibling_typst(&hoja), None);
+    }
 
     #[test]
     fn sanitize_keeps_safe_characters() {

@@ -23,8 +23,7 @@ function fontLicences(): Plugin {
 
 export default defineConfig({
   plugins: [svelte(), fontLicences()],
-  // Relative URLs throughout: standalone hoja serves the page at `/`, and a
-  // Tracon node serves it under `/t/<token>/`.
+  // Relative URLs throughout (src/lib/urls.test.ts).
   base: './',
   build: { outDir: 'dist', emptyOutDir: true },
   // `bun run dev` proxies the API to a running `hoja serve` on the default port.

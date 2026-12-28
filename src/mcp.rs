@@ -1,9 +1,7 @@
 //! hoja's tools over MCP: JSON-RPC 2.0 with `initialize`, `ping`,
-//! `tools/list`, `tools/call` and Tracon's `tracon/preview`, independent of
-//! transport. `hoja mcp` carries it as lines on stdio for any MCP client
-//! ([`Standalone`]); `hoja serve --socket` carries it over HTTP on the
-//! plugin socket (`plugin::Plugin`). Both list [`ops::tools`], so the tools
-//! are the agent API's operations whichever way they are reached.
+//! `tools/list` and `tools/call`. `hoja mcp` carries it as lines on stdio for
+//! any MCP client ([`Standalone`]). It lists [`ops::tools`], so the tools are
+//! the agent API's operations.
 
 use std::future::Future;
 use std::sync::Arc;
@@ -40,19 +38,12 @@ impl RpcError {
 
 /// What a server does with the calls it is sent.
 pub trait Host: Send + Sync {
-    /// A `tools/call` of a tool [`ops::find`] knows. `meta` is
-    /// `params._meta`, when the call carried one.
+    /// A `tools/call` of a tool [`ops::find`] knows.
     fn call(
         &self,
         op: &'static ops::Op,
         arguments: Option<&Value>,
-        meta: Option<&Value>,
     ) -> impl Future<Output = Result<Value, RpcError>> + Send;
-
-    /// A `tracon/preview`.
-    fn preview(&self, _params: &Value) -> impl Future<Output = Result<Value, RpcError>> + Send {
-        async { Err(RpcError::new(-32601, "no method tracon/preview")) }
-    }
 }
 
 /// A tool's answer: the agent API's body for `status`, as text, flagged as
@@ -98,7 +89,7 @@ pub async fn handle<H: Host>(host: &H, msg: &Value) -> Option<Value> {
             Ok(json!({
                 "protocolVersion": asked,
                 "capabilities": {"tools": {}},
-                "serverInfo": {"name": crate::contract::PLUGIN, "version": env!("CARGO_PKG_VERSION")},
+                "serverInfo": {"name": "hoja", "version": env!("CARGO_PKG_VERSION")},
             }))
         }
         "ping" => Ok(json!({})),
@@ -107,13 +98,9 @@ pub async fn handle<H: Host>(host: &H, msg: &Value) -> Option<Value> {
             None => Err(RpcError::new(-32602, "tools/call needs a tool name")),
             Some(name) => match ops::find(name) {
                 None => Err(RpcError::new(-32602, format!("hoja has no tool {name}"))),
-                Some(op) => {
-                    let meta = params.get("_meta").filter(|m| !m.is_null());
-                    host.call(op, params.get("arguments"), meta).await
-                }
+                Some(op) => host.call(op, params.get("arguments")).await,
             },
         },
-        "tracon/preview" => host.preview(&params).await,
         other => Err(RpcError::new(-32601, format!("no method {other}"))),
     };
     Some(match result {
@@ -150,9 +137,8 @@ pub async fn stdio<H: Host + 'static>(host: Arc<H>) -> Result<()> {
 }
 
 /// `hoja mcp`: each tool is the agent API call of the same name, sent to a
-/// running `hoja serve` (or a plugin's `agent_listen`) as the agent the CLI
-/// names, so the server's gates and the person's page are where they always
-/// are.
+/// running `hoja serve` as the agent the CLI names, so the server's gates and
+/// the person's page are where they always are.
 pub struct Standalone {
     pub client: Client,
 }
@@ -209,7 +195,6 @@ impl Host for Standalone {
         &self,
         op: &'static ops::Op,
         arguments: Option<&Value>,
-        _meta: Option<&Value>,
     ) -> Result<Value, RpcError> {
         Ok(match self.forward(op, arguments).await {
             Ok(body) => tool_result(true, &body),
@@ -231,7 +216,6 @@ mod tests {
             &self,
             op: &'static ops::Op,
             arguments: Option<&Value>,
-            _meta: Option<&Value>,
         ) -> Result<Value, RpcError> {
             Ok(tool_result(
                 true,
@@ -285,12 +269,12 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(call["result"]["isError"], false);
-        let preview = handle(
+        let unknown = handle(
             &Echo,
-            &json!({"jsonrpc": "2.0", "id": 5, "method": "tracon/preview", "params": {}}),
+            &json!({"jsonrpc": "2.0", "id": 5, "method": "resources/list", "params": {}}),
         )
         .await
         .unwrap();
-        assert_eq!(preview["error"]["code"], -32601);
+        assert_eq!(unknown["error"]["code"], -32601);
     }
 }

@@ -40,13 +40,7 @@ An agent request that needs the person returns immediately:
 { "state": "awaiting_person", "approval_id": "3cfc…" }
 ```
 
-`hoja wait <approval_id>` long-polls for up to 45 seconds and returns `still_waiting` (ask again with the same id), `accepted` (with the result), `rejected` or `changes_requested` (with the person's reason). This is the same non-blocking shape as Tracon's approval queue, which is what lets a card move there (below). Identical pending requests share one card.
-
-### Cards in Tracon's queue
-
-When hoja runs as a Tracon plugin, a card can be raised in the operator's Tracon queue instead of hoja's own (`src/node_cards.rs`). The node gives the plugin a socket for calling it back; hoja asks it for a card (`approval/request`) showing the agent's change as a word diff per field, with the agent's note, and reads the decision (`approval/status`). The card is still hoja's: it is linked to the Tracon approval, and once the operator decides there, hoja decides it here as the person. An approval accepts it, so the revision is `agent_accepted` under the agent's name. A rejection, a request for changes or an expiry rejects it or sends it back with the operator's words. A card whose target moved since the agent read it is rejected as stale, never applied. Raised for an agent's call through Tracon, the card carries that call's signed caller context, so the node files it with the agent's session, and the agent's name is taken from the same context rather than from the agent. hoja's own queue is unchanged for standalone use.
-
-A card opened by one of hoja's tools (`hoja__record_edit` on a RAID risk, say) is raised this way before the tool answers, so the agent's answer is the usual `awaiting_person` with hoja's `approval_id`, and `hoja__card_status` reports the decision once it has settled here. hoja asks the node about the cards it raised every two seconds while it runs, and again when it next starts, since the links are kept in its database. The card also stays in hoja's page, and the first decision, there or in Tracon, is the one that counts. A card decided in hoja's page first is withdrawn from Tracon's queue (`approval/withdraw`) on the next of those passes, with a reason such as "accepted in hoja's page", so it leaves the operator's queue within a couple of seconds. hoja keeps track of which links are done with, so each one is withdrawn once; a card settled from Tracon is never withdrawn, and one decided in hoja's page while the node was down or hoja wasn't running is withdrawn on the next start. The relay needs a node that offers `approval/request`, `approval/status` and `approval/withdraw` (Tracon 0.62 or later, which refuses a manifest naming a method it lacks), which the manifest names in `node_methods` so the node passes `--node-socket`. If the node still answers that it has no `approval/withdraw`, hoja says so once and a card decided in its page waits in Tracon's queue until it expires, changing nothing. Without that socket, or if the node refuses or can't be reached, the card waits in hoja's page only, and the tool answers the same. A card opened through the CLI (`agent_listen`) carries no signed context and waits in hoja's page.
+`hoja wait <approval_id>` long-polls for up to 45 seconds and returns `still_waiting` (ask again with the same id), `accepted` (with the result), `rejected` or `changes_requested` (with the person's reason). Identical pending requests share one card.
 
 ### What this is not
 
@@ -75,76 +69,18 @@ The example has three types that work together:
 
 `--port` changes the port (default 4520), `--typst` (or `HOJA_TYPST`) picks the Typst binary (default: a `typst` in the same directory as the `hoja` binary, else `typst` on `PATH`), and `HOJA_WORKSPACE` can stand in for `--workspace`. Under systemd, `contrib/systemd/` has a socket-activated user service: hoja starts the first time its port is opened.
 
-## As a Tracon plugin
+### Moving from the Tracon plugin
 
-hoja also runs as a [Tracon](https://github.com/cosmicspork/tracon) plugin with a UI:
+hoja ran as a [Tracon](https://github.com/cosmicspork/tracon) plugin up to 0.11. This version doesn't, but it opens the plugin's data as it is: records, history, accepted types and templates, and waiting cards. Cards that also waited in Tracon's queue are decided in hoja's page from now on.
 
-```sh
-tracon plugin add cosmicspork/hoja
-```
+Do this on the node that owns the data (Tracon's Settings › Channels › Plugins names it). Other nodes hold read copies, which can be discarded. Make no changes in hoja between the first step and the last.
 
-The release archive ships the official static [Typst](https://github.com/typst/typst) build for its target as `bin/typst`, next to `bin/hoja`, with Typst's Apache-2.0 `LICENSE` and `NOTICE` as `bin/typst-LICENSE` and `bin/typst-NOTICE`. hoja runs that copy, so PDFs build on a node with no Typst installed, a distroless container included.
+1. Find the data. It is the plugin's data directory, `plugins/data/hoja/<channel>` under Tracon's state directory, unless the `plugin.toml` there sets `workspace`; then it is that directory.
+2. In the data directory case, copy it out: `hoja export --workspace <data directory> --out <new directory>`. A `workspace` directory can stay where it is.
+3. Remove the plugin: `tracon plugin rm hoja`.
+4. Serve the new directory, or the one `workspace` named: `hoja serve --workspace <directory>`.
 
-The node starts `hoja serve --socket <path> --data <dir>` for each channel, serves hoja's page itself, and shows it in Tracon's **Plugins** section. The page's requests reach hoja through the node, each with a context the node signs for the operator; hoja serves its person API only to requests carrying a valid one, in place of the Origin check above. hoja takes no credentials and reaches no network.
-
-Agents on the channel get hoja's tools, `hoja__types`, `hoja__record_edit` and the rest (see [For agents: the tools](#for-agents-the-tools)). Each call carries a context the node signs, and hoja checks it before running anything: it must be for this start of hoja, this tool and exactly these arguments, fresh and not replayed, and from an agent. The author hoja records is the harness the node names in it (`claude`, or `external` for a harness you run yourself), not a name the agent picked. The tools need no Tracon approval of their own, since hoja's gates already decide what an agent's write does: it lands where the type lets agents write directly, and otherwise becomes a card you decide in Tracon's queue (see [Cards in Tracon's queue](#cards-in-tracons-queue)) or in hoja's page. If the node does ask you about a call, the card's preview says so; allowing it lets the call reach hoja, and does not accept the change.
-
-The node starts it with an empty environment, so it is configured by an optional `<data>/plugin.toml`:
-
-```toml
-# The workspace. Default: the data directory itself, which then holds
-# hoja.toml, types/, templates/ and hoja.sqlite3. Use an absolute path
-# (there is no HOME to expand ~); a relative one is from the data directory.
-workspace = "/home/you/hoja"
-# The Typst compiler. Default: the typst next to the hoja binary, which the
-# release archive ships; else the first of /home/linuxbrew/.linuxbrew/bin/typst,
-# /opt/homebrew/bin/typst, /usr/local/bin/typst and /usr/bin/typst that exists.
-# Without one, a PDF fails with `typst_missing`; Markdown and HTML still build.
-typst = "/usr/bin/typst"
-# Serve the agent API on this loopback address, for the hoja CLI. Default: off.
-agent_listen = "127.0.0.1:4520"
-```
-
-Pointing `workspace` at an existing workspace, such as `~/hoja`, keeps its data in place. Stop the standalone server first (`systemctl --user stop hoja.socket hoja.service`), since `agent_listen` on 4520 would collide with it and two servers shouldn't share one database.
-
-The socket's HTTP API is the operator's alone, so it refuses `/api/agent/*`; agents use the tools. With `agent_listen` set, the CLI and `hoja mcp` also work against that port (`HOJA_URL` if it isn't 4520) with the same agent checks as standalone; it serves nothing else. Inside Tracon the page is a sandboxed frame, where Chrome runs no PDF viewer, so previews show the PDF's pages as PNG images and each has a link to download the PDF itself. A preview's images stay under the most (about 3 MB) Tracon relays from the node that owns the data: hoja renders at 144 pixels per inch, steps down to 96 and then 72 when the pages would not fit, and past that shows the pages that fit and says how many it left out.
-
-### Replicated data
-
-With Tracon 0.69 or later, hoja's data on a channel lives on one node, the owner, and every other node holding the channel keeps a read copy and sends writes to the owner (`replica = "snapshot"` in the manifest). The owner is named in Tracon's Settings › Channels › Plugins; hoja runs the same way on either side.
-
-**The copy.** A few seconds after a write tool's call settles, and every ten minutes, the owner's node runs `hoja export --data <dir> --out <empty dir>` and sends what it writes to the other nodes. The export holds:
-
-- `hoja.sqlite3`, a consistent copy of the database taken with `VACUUM INTO`, so it can run while `serve` does. It is migrated to this build's schema and left as one file, with no `-wal` or `-shm`. The accepted types and templates are in it.
-- `hoja.toml`, `types/`, `templates/`, `samples/` and `fonts/` as they are on disk, so the Types page, template previews and PDFs work from the copy.
-
-It leaves out `out/` (rendered exports, which a build makes again), `plugin.toml` (the node's own settings), SQLite's sidecar files, dot files, links and anything else in the workspace, such as a `.git`. It copies the effective workspace: `plugin.toml`'s `workspace` when it names one, else the data directory. It fails, rather than sending part of the data, if the copy would pass the 64 MiB a node sends. Its last line of output is `{"schema": N}`, the database's schema version, which the manifest declares as `data_schema`; a node running an older hoja waits for an update before serving a newer copy. `hoja export` works outside Tracon too, as a backup taken while the server runs.
-
-**Read copies.** On the other nodes Tracon starts `hoja serve --read-only` with `--data` naming the copy, and nothing else: no `plugin.toml` and no workspace. hoja reads the database into memory (migrating an older copy there, never on disk) and writes nothing to the directory. Reads and the page work as usual, with a banner saying the page is a read copy. Every write is refused with `read_only`, whichever way it comes: a tool call, the page's API or the CLI on `agent_listen`. A read copy never raises, polls, settles or withdraws a card in Tracon's queue, even when started with a node socket: cards are the owner's.
-
-**What a call does off the owner.** Each tool declares it in the manifest as `replica`:
-
-| Tool | Off the owner | Why |
-|---|---|---|
-| `types`, `records`, `record_show`, `documents`, `document_show` | answered from the copy | reads |
-| `record_create` | sent to the owner, queued while it is away | a new record has no version to go stale, and logging a status item or a RAID entry can wait; Tracon's `plugin_write_status` reports what became of it |
-| `record_edit`, `document_edit`, `document_select` | sent to the owner, refused while it is away | each is checked against the version the agent read, and the agent acts on the answer (applied, a card, or a conflict) |
-| `document_create` | sent to the owner, refused while it is away | the agent goes on to select and edit the new document by its id |
-| `document_build` | sent to the owner, refused while it is away | the agent wants the export now; the file is written on the owner |
-| `card_status` | sent to the owner, refused while it is away | cards are decided on the owner, and the copy can trail a decision by minutes; a call from another node waits at most 20 seconds, inside the 25 the sending node waits |
-
-The copy can trail the owner. Tool writes reach the other nodes within seconds, but a change made in hoja's page on the owner, or a card settled from Tracon's queue, waits for the ten-minute export. A `record_edit` against a version read from a stale copy answers `conflict`.
-
-**Where a write came from.** A write another node sent carries that node and the time of the call in its signed context (`caller.node`, `caller.called_ms`). hoja records both on the revision, and on any card the write opens, as `via: {"node", "called_at"}`; a card accepted later passes it on to the revision it lands as. The page's history and approvals show it.
-
-**Where the data is, and moving it.** The owner's data is its workspace as before: `plugin.toml`'s `workspace` if set, else the data directory. A node that takes the data over, by a move in Settings › Channels › Plugins, unpacks the last snapshot as its own data directory, replacing what was there, `plugin.toml` included, and hoja serves it with the data directory as the workspace. So:
-
-1. First name as owner the node that already holds the data. Naming another node instead would start it with an empty workspace, and the existing data would sit unused. A node keeping its data in a workspace elsewhere, such as `~/hoja`, can stay as it is: the export follows `workspace`.
-2. To put the data on another node, move it from there. On the new owner, do not set `workspace`: the data directory holds the data. Add a `plugin.toml` only for `typst` or `agent_listen`.
-3. Once the data has moved, the old node's workspace (`~/hoja`) is no longer read or written. Keep it as a backup or delete it; don't point a node at it again, since it no longer has the latest data. If the data moves back, it comes back into the data directory, without the old `plugin.toml`.
-4. A node with no Typst installed, such as the homelab node image, can own the data: hoja builds PDFs with the `typst` its release archive ships. A build without one (a hoja installed from an archive that predates it, or from source with no `typst` beside it) still works: a PDF build fails with `typst_missing` and says so, and Markdown and HTML builds and the page work. Name a compiler with `typst` in `plugin.toml` to add PDFs there.
-
-Links between hoja's cards and the old owner's Tracon queue don't carry over: the new owner's node doesn't know them, so those cards wait in hoja's page.
+Keep the plugin's data directory until you have checked the result.
 
 ## Workspaces
 
@@ -160,9 +96,9 @@ hoja.sqlite3       the source of truth (created on first run, mode 0600)
 out/               exports agents build (document_build, hoja build)
 ```
 
-The page's **Export** buttons download the file to your browser and write nothing into the workspace, so they work wherever the page is open, including from a Tracon node other than the one that owns the data. Agents build into `out/` on the machine hoja runs on. Both name a draft's file with `-DRAFT`.
+The page's **Export** buttons download the file to your browser and write nothing into the workspace, so they work wherever the page is open. Agents build into `out/` on the machine hoja runs on. Both name a draft's file with `-DRAFT`.
 
-Keep separate workspaces for separate contexts, such as career records and work reports, so they never share a database. Back up `hoja.sqlite3` with its `-wal` and `-shm` files while the server is stopped, or take a consistent copy while it runs with `hoja export --data <workspace> --out <empty dir>` (see [Replicated data](#replicated-data)).
+Keep separate workspaces for separate contexts, such as career records and work reports, so they never share a database. Back up `hoja.sqlite3` with its `-wal` and `-shm` files while the server is stopped, or take a consistent copy while it runs with `hoja export --workspace <workspace> --out <empty dir>`. The copy is a workspace you can serve: the database and the files above, without `out/`, dot files, links or anything else in the directory.
 
 ### Type files
 
@@ -226,7 +162,7 @@ hoja wait <approval_id>
 
 ## For agents: the tools
 
-The same operations are MCP tools, one per agent API route, with the same names, inputs and answers. One table in `src/ops.rs` defines them: the HTTP routes are built from it, both MCP modes list it, and `tests/parity.rs` fails if a route has no tool, a tool has no route, or a person route is neither the person's copy of a tool nor listed with the reason it isn't one.
+The same operations are MCP tools, one per agent API route, with the same names, inputs and answers. One table in `src/ops.rs` defines them: the HTTP routes are built from it, `hoja mcp` lists it, and `tests/parity.rs` fails if a route has no tool, a tool has no route, or a person route is neither the person's copy of a tool nor listed with the reason it isn't one.
 
 | Tool | Route under `/api/agent` | CLI |
 |---|---|---|
@@ -247,14 +183,11 @@ A tool's arguments are the route's path parameters (`id`, `section`, `approval_i
 
 What only you decide has no route and no tool: marking records reviewed, approving documents, deciding cards, accepting type and template files, and deleting records.
 
-Two ways to reach them:
+`hoja mcp` is a stdio MCP server for any MCP client. Each tool is sent to the running server as the agent `--agent` (or `HOJA_AGENT`) names, exactly as the CLI sends it, so the server's gates and your page apply:
 
-- **Through Tracon**, as `hoja__<tool>`, when hoja runs as a plugin (above).
-- **`hoja mcp`**, a stdio MCP server for any MCP client. Each tool is sent to the running server as the agent `--agent` (or `HOJA_AGENT`) names, exactly as the CLI sends it, so the server's gates and your page apply:
-
-  ```sh
-  claude mcp add hoja -e HOJA_AGENT=claude -- hoja mcp
-  ```
+```sh
+claude mcp add hoja -e HOJA_AGENT=claude -- hoja mcp
+```
 
 ## Development
 
@@ -267,11 +200,11 @@ bun run --cwd spa check
 bun run --cwd spa test
 ```
 
-`bun run --cwd spa dev` serves the UI with hot reload and proxies `/api` to a `hoja serve` on port 4520. Plugin mode, including `--read-only`, is in `src/plugin.rs`, `hoja export` in `src/export.rs`, and the signed-context check in `src/contract.rs`; `tests/plugin.rs` runs the built binary as a node would. Gates live in `src/gates.rs` and are enforced in `src/store.rs`; type parsing and value normalization are in `src/config.rs`; lints in `src/lint.rs`; rendering in `src/render.rs`; the template gate in `src/templates.rs`; Markdown in `src/markdown.rs`; the provenance view in `src/provenance.rs`. The HTTP tests in `tests/http.rs` render real PDFs, including every example template from its samples and from placeholders, when `typst` is on `PATH`.
+`bun run --cwd spa dev` serves the UI with hot reload and proxies `/api` to a `hoja serve` on port 4520. `hoja export` is in `src/export.rs`; `tests/export.rs` serves what it writes. Gates live in `src/gates.rs` and are enforced in `src/store.rs`; type parsing and value normalization are in `src/config.rs`; lints in `src/lint.rs`; rendering in `src/render.rs`; the template gate in `src/templates.rs`; Markdown in `src/markdown.rs`; the provenance view in `src/provenance.rs`. The HTTP tests in `tests/http.rs` render real PDFs, including every example template from its samples and from placeholders, when `typst` is on `PATH`.
 
 ## Releases
 
-Releases are cut with [release-please](https://github.com/googleapis/release-please). Each merge to `main` updates a release PR that bumps the version in `Cargo.toml`, `Cargo.lock`, `tracon-plugin.toml` and `spa/package.json` together and writes `CHANGELOG.md` from the conventional-commit PR titles (`feat` bumps the minor version, `fix` the patch, and before 1.0 a breaking change bumps the minor). Merging the release PR tags `v<version>`, creates the GitHub release, and the release workflow attaches `hoja-<version>-<target>.tar.gz` for each target (holding `tracon-plugin.toml`, `bin/hoja` and `ui/`) with `checksums.txt` and build provenance attestations.
+Releases are cut with [release-please](https://github.com/googleapis/release-please). Each merge to `main` updates a release PR that bumps the version in `Cargo.toml`, `Cargo.lock` and `spa/package.json` together and writes `CHANGELOG.md` from the conventional-commit PR titles (`feat` bumps the minor version, `fix` the patch, and before 1.0 a breaking change bumps the minor). Merging the release PR tags `v<version>`, creates the GitHub release, and the release workflow attaches `hoja-<version>-<target>.tar.gz` for each target (holding `bin/hoja`, and beside it as `bin/typst` the official static [Typst](https://github.com/typst/typst) build with its Apache-2.0 `LICENSE` and `NOTICE`) with `checksums.txt` and build provenance attestations.
 
 ## License
 

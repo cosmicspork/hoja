@@ -1,5 +1,4 @@
 <script lang="ts">
-  import type { Snippet } from 'svelte';
   import { Banner } from '@tracon/ui/svelte';
   import { ICON } from '@tracon/ui/icons';
   import { api, message, type HojaDocument, type PreviewPages, type TemplateChange, type TemplateStatus, type TypeChange, type TypeStatus } from './lib/api';
@@ -7,8 +6,7 @@
   import { omitted, pageImages } from './lib/preview';
   import { collapse, lineDiff, titleOf, when } from './lib/views';
 
-  let { types, typesError, templates, templatesError, onchange, nav }: {
-    nav?: Snippet;
+  let { types, typesError, templates, templatesError, onchange }: {
     types: TypeStatus[];
     typesError: string | null;
     templates: TemplateStatus[];
@@ -84,8 +82,7 @@
     previewError = '';
   }
 
-  // Page images rather than a framed PDF: Chrome runs no PDF viewer in a
-  // sandboxed frame, which is how Tracon shows this page.
+  // Page images, as the document page's preview is.
   async function renderPreview() {
     if (!openTemplate?.file_hash || !previewType) return;
     previewing = true;
@@ -137,7 +134,6 @@
 <header class="phead">
   <h1 class="h4">Types <b>types/*.toml and templates/</b></h1>
 </header>
-{@render nav?.()}
 
 {#if typesError}<Banner tone="crit" role="alert">{typesError}</Banner>{/if}
 {#if error}<Banner tone="crit" role="alert">{error}</Banner>{/if}

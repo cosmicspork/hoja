@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick, type Snippet } from 'svelte';
+  import { tick } from 'svelte';
   import { Banner, Empty, Row, SideButton } from '@tracon/ui/svelte';
   import FieldInput from './FieldInput.svelte';
   import Provenance from './Provenance.svelte';
@@ -9,7 +9,7 @@
   import { omitted, pageImages } from './lib/preview';
   import { eligible, focusInvalid, formOf, formValues, fromForm, href, isEmpty, missingRequired, included, move, patch, recordLabel, titleOf, when } from './lib/views';
 
-  let { id, config, configs, onchange, nav }: { id: string; config: TypeConfig; configs: Record<string, TypeConfig>; onchange: () => void; nav?: Snippet } = $props();
+  let { id, config, configs, onchange }: { id: string; config: TypeConfig; configs: Record<string, TypeConfig>; onchange: () => void } = $props();
 
   // The type a section's records come from, and its config.
   function sourceType(section: SectionConfig): string { return section.type ?? doc?.type ?? ''; }
@@ -76,8 +76,7 @@
     finally { busy = false; }
   }
 
-  // The preview is page images: Chrome runs no PDF viewer in a sandboxed
-  // frame, which is how Tracon shows this page. The PDF itself downloads.
+  // The preview is page images, with no PDF viewer needed. The PDF itself downloads.
   async function preview() {
     previewing = true;
     try {
@@ -135,7 +134,7 @@
   }
 
   // The file comes to the browser as a download, not into the workspace's
-  // out/, which inside Tracon may be on another node than the person.
+  // out/, which is for the agents' builds.
   async function exportAs(format: Format) {
     busy = true;
     error = '';
@@ -180,7 +179,6 @@
       {/each}
     </div>
   </header>
-  {@render nav?.()}
 
   {#if error}<Banner tone="crit" role="alert">{error}</Banner>{/if}
   {#if notice}<Banner tone="ok" role="status">{notice}</Banner>{/if}

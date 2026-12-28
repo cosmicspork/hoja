@@ -1,7 +1,6 @@
 <script lang="ts">
   import { Banner, Empty, SectionHeader, Toggle, WordDiff } from '@tracon/ui/svelte';
   import { ICON } from '@tracon/ui/icons';
-  import type { Snippet } from 'svelte';
   import { untrack } from 'svelte';
   import FieldInput from './FieldInput.svelte';
   import { api, message, type Approval, type FieldConfig, type HojaRecord, type TypeStatus, type Value } from './lib/api';
@@ -11,8 +10,7 @@
   // `pending` is the count the app polls for the sidebar, and `polled`
   // changes on each of its polls: the list reloads when the count differs
   // from the cards shown, so it follows the store without a timer of its own.
-  let { types, onchange, pending: polledCount = null, polled = 0, nav }: {
-    nav?: Snippet;
+  let { types, onchange, pending: polledCount = null, polled = 0 }: {
     types: TypeStatus[];
     onchange: () => void;
     pending?: number | null;
@@ -180,7 +178,6 @@
     <Toggle checked={showDecided} title="Show decided" onchange={(v) => (showDecided = v)} />
   </div>
 </header>
-{@render nav?.()}
 
 {#if error}<Banner tone="crit" role="alert">{error}</Banner>{/if}
 
