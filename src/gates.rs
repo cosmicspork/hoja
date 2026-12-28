@@ -8,22 +8,22 @@ use crate::config::{FirstDraft, TypeConfig};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Actor {
     Person,
-    /// An agent, by the name hoja records, and where its call came from when
-    /// another Tracon node made it and sent it here.
+    /// An agent, by the name hoja records, and where its call came from: only
+    /// on a card opened while hoja ran as a Tracon plugin.
     Agent(String, Option<Via>),
 }
 
 impl Actor {
-    /// An agent whose call was made on this node.
+    /// An agent, as every call names one now.
     pub fn agent(name: impl Into<String>) -> Self {
         Self::Agent(name.into(), None)
     }
 }
 
-/// A write another Tracon node holding the channel sent to this one, the
-/// node that owns hoja's data: the node the agent called from, and when it
-/// called. A queued write can land long after the call, so the call's own
-/// time is kept next to the time it was applied.
+/// Where a write came from when hoja ran as a Tracon plugin and another node
+/// sent it: the node the agent called from, and when it called. Nothing
+/// records a new one; it is kept so that history still shows it, and so that
+/// a card opened then carries it to the revision it lands as.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Via {
     /// The calling node's id.

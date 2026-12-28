@@ -3,9 +3,8 @@ import { flushSync, mount, tick, unmount } from 'svelte';
 import DocumentView from './DocumentView.svelte';
 import type { DocumentView as View, PreviewPages, TypeConfig } from './lib/api';
 
-// The document page's PDF tab, with the server behind a fake fetch. Inside
-// Tracon the page is a sandboxed frame where Chrome runs no PDF viewer, so
-// the preview must be images and the PDF a download.
+// The document page's PDF tab, with the server behind a fake fetch: the
+// preview is images and the PDF a download.
 
 const config: TypeConfig = {
   first_draft: 'agent', agent_direct: true, template: 'report.typ', filename: '{title}', exports: ['pdf'],

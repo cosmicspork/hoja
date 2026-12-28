@@ -181,7 +181,7 @@ export function authorText(by: { author: string; agent?: string | null } | null 
   return by.agent ?? 'agent';
 }
 
-/** Where a call another Tracon node sent here was made, and when. */
+/** Where a call was made, and when, on history from when hoja ran as a Tracon plugin. */
 export function viaText(via: { node: string; called_at: string } | null | undefined): string {
   if (!via) return '';
   return `sent from node ${via.node.slice(0, 8)}, called ${when(via.called_at)}`;
@@ -333,23 +333,4 @@ export function age(iso: string | null | undefined, now = Date.now()): string {
   if (hours < 48) return `${hours}h`;
   const days = Math.floor(hours / 24);
   return days < 14 ? `${days}d` : `${Math.floor(days / 7)}w`;
-}
-
-/** The four top-level sections a framed page's section nav offers. */
-export type Section = 'documents' | 'approvals' | 'records' | 'types';
-
-/** The section a route belongs to: a document is one of the Documents. */
-export function sectionOf(route: Route): Section {
-  return route.view === 'document' ? 'documents' : route.view;
-}
-
-/** Every record kind of every accepted type, grouped by type, for the Records pick. */
-export function kindGroups(types: { name: string; config: TypeConfig | null }[]): { type: string; title: string; kinds: { kind: string; title: string }[] }[] {
-  return types
-    .filter(t => t.config && Object.keys(t.config.kinds).length)
-    .map(t => ({
-      type: t.name,
-      title: titleOf(t.name, t.config!),
-      kinds: Object.entries(t.config!.kinds).map(([kind, k]) => ({ kind, title: titleOf(kind, k) }))
-    }));
 }

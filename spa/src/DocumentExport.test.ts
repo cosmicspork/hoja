@@ -4,8 +4,7 @@ import DocumentView from './DocumentView.svelte';
 import { attachmentName, type DocumentView as View, type TypeConfig } from './lib/api';
 
 // The document page's Export buttons, with the server behind a fake fetch.
-// The file must reach the browser: inside Tracon the data's owner may be
-// another node, whose out/ the person can't reach.
+// The file must reach the browser rather than the workspace's out/.
 
 const config: TypeConfig = {
   first_draft: 'agent', agent_direct: true, template: 'report.typ', filename: '{title}', exports: ['pdf', 'md'],
@@ -24,7 +23,6 @@ const view: View = {
 };
 
 let requests: { path: string; method: string }[];
-let tooLarge: boolean;
 let saved: { href: string; download: string }[];
 let target: HTMLElement;
 let mounted: Record<string, unknown> | undefined;
@@ -34,7 +32,6 @@ const realClick = HTMLAnchorElement.prototype.click;
 
 beforeEach(() => {
   requests = [];
-  tooLarge = false;
   saved = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
@@ -42,7 +39,6 @@ beforeEach(() => {
     if (path === 'api/documents/d1') return Response.json(view);
     if (path.startsWith('api/records')) return Response.json([]);
     if (path.startsWith('api/documents/d1/download')) {
-      if (tooLarge) return Response.json({ error: { code: 502, message: 'the answer (4000000 bytes) is too large to send from the node that owns the data' } }, { status: 502 });
       const format = new URL(path, 'http://x/').searchParams.get('format');
       return new Response(format === 'pdf' ? '%PDF-1.7' : '# October', {
         headers: { 'Content-Type': format === 'pdf' ? 'application/pdf' : 'text/markdown', 'Content-Disposition': `attachment; filename="Sam_October_2026-12-14-DRAFT.${format}"` }
@@ -91,15 +87,6 @@ test('Export downloads the file under the name the server gives it, writing noth
   button('Export MD').click();
   await settle();
   expect(saved[1]).toEqual({ href: 'blob:test/file', download: 'Sam_October_2026-12-14-DRAFT.md' });
-});
-
-test('a file too large to relay says why, and nothing is saved', async () => {
-  tooLarge = true;
-  await open();
-  button('Export PDF').click();
-  await settle();
-  expect(saved).toEqual([]);
-  expect(target.querySelector('[role="alert"]')?.textContent).toContain('too large to send from the node that owns the data');
 });
 
 test('the attachment name is read from Content-Disposition', () => {

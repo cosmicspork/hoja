@@ -39,10 +39,8 @@ pub const AGENT_HEADER: &str = "x-hoja-agent";
 const MAX_WAIT: u64 = 45;
 /// The largest JSON body a handler reads.
 pub(crate) const BODY_LIMIT: usize = 64 * 1024;
-/// The most base64 a page-images preview carries. Inside Tracon a page's
-/// request may be relayed from the node that owns the data, and the relay
-/// refuses an answer over 3,096,576 bytes (`MAX_RELAYED_BODY` in Tracon's
-/// `plugin_pages.rs`), so the pages stay under it with room for the JSON.
+/// The most base64 a page-images preview carries, so a long document does
+/// not send the page tens of megabytes.
 pub const PREVIEW_PAGES_BUDGET: usize = 2_500_000;
 /// The resolutions a preview tries, sharpest first, until its pages fit
 /// [`PREVIEW_PAGES_BUDGET`]. 144 is Typst's default and sharp on a high
@@ -65,42 +63,6 @@ type ApiResult<T = Value> = Result<Json<T>, Response>;
 
 pub(crate) fn error(status: StatusCode, code: &str, message: &str) -> Response {
     (status, Json(json!({"error": code, "message": message}))).into_response()
-}
-
-/// What a read copy answers a write (`serve --read-only`).
-pub const READ_ONLY_MESSAGE: &str = "This node holds a read copy of hoja's data, which another \
-    Tracon node of the channel owns, so it takes no writes. Writes go to the node that owns \
-    the data: hoja's tools called through Tracon are sent there, and the person's changes are \
-    made in hoja's page on that node.";
-
-/// The answer to a write on a read copy.
-pub fn read_only() -> Response {
-    error(StatusCode::FORBIDDEN, "read_only", READ_ONLY_MESSAGE)
-}
-
-/// The requests that change nothing although they are POSTs: MCP on the
-/// plugin socket, whose tool calls `ops::run` checks one by one, and the
-/// page's previews.
-const READS_BY_POST: &[&str] = &[
-    "/",
-    "/api/templates/preview",
-    "/api/templates/preview/pages",
-    "/api/markdown",
-];
-
-/// On a read copy, refuse every request that could write, whichever router
-/// it reaches: the person's API, the agent API on `agent_listen`, or the
-/// page's export into `out/`.
-pub(crate) async fn refuse_writes(
-    State(app): State<App>,
-    request: Request,
-    next: Next,
-) -> Response {
-    let mutation = !matches!(*request.method(), Method::GET | Method::HEAD);
-    if app.store.read_only() && mutation && !READS_BY_POST.contains(&request.uri().path()) {
-        return read_only();
-    }
-    next.run(request).await
 }
 
 fn internal() -> Response {
@@ -396,9 +358,8 @@ async fn preview_pages(State(app): State<App>, Path(id): Path<String>) -> Respon
     }
 }
 
-/// The pages as PNG images, for the page to show where a browser won't run
-/// its PDF viewer: Chrome's refuses a sandboxed frame, which is how Tracon
-/// shows plugin pages. `{"ppi", "page_count", "pages": [base64 PNG]}`, at
+/// The pages as PNG images, which the page shows without a browser's PDF
+/// viewer. `{"ppi", "page_count", "pages": [base64 PNG]}`, at
 /// the sharpest resolution in [`PREVIEW_PPI`] whose pages fit
 /// [`PREVIEW_PAGES_BUDGET`]. When even the last doesn't fit them all, the
 /// pages that fit come first and `page_count` says how many there are.
@@ -468,10 +429,7 @@ async fn export(app: &App, id: String, format: Format) -> ApiResult {
 }
 
 /// The export as a file for the person's browser to save, under the same
-/// name `out/` would get. It writes nothing: inside Tracon the page may be
-/// on another machine than the node that owns the data, so a file in that
-/// node's `out/` is out of the person's reach, and a read is served by a
-/// read copy as well.
+/// name `out/` would get. It writes nothing into the workspace.
 async fn download(
     State(app): State<App>,
     Path(id): Path<String>,
@@ -532,7 +490,6 @@ async fn state(State(app): State<App>) -> ApiResult {
         Ok(json!({
             "owner": app.workspace.config.owner,
             "workspace": app.workspace.root,
-            "read_only": app.store.read_only(),
             "types": types,
             "types_error": files_error,
             "templates": templates,
@@ -1039,8 +996,7 @@ async fn guard(State(app): State<App>, request: Request, next: Next) -> Response
 
 /// The person's API: the routes hoja's page uses. Every write here is the
 /// person's, so whatever serves it must first establish that the request is
-/// the person's (the page's own origin standalone, the node's signed context
-/// as a plugin).
+/// the person's: `guard` holds them to the page's own origin.
 pub fn person_api() -> Api {
     Api::new()
         .get("/api/state", state)
@@ -1136,12 +1092,7 @@ pub fn agent_api() -> Api {
     api
 }
 
-/// A JSON 404 for any path a router does not serve.
-pub(crate) async fn not_found() -> Response {
-    error(StatusCode::NOT_FOUND, "not_found", "Not found.")
-}
-
-/// Standalone `hoja serve`: the page, the person's API and the agent API on
+/// `hoja serve`: the page, the person's API and the agent API on
 /// one loopback port.
 pub fn router(app: App) -> Router {
     person_api()
@@ -1151,18 +1102,6 @@ pub fn router(app: App) -> Router {
         .route("/", get(asset))
         .route("/assets/{*path}", get(asset))
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
-        .layer(middleware::from_fn_with_state(app.clone(), guard))
-        .with_state(app)
-}
-
-/// Only the agent API, with the same checks as standalone, for plugin mode's
-/// `agent_listen`: the person's routes and the page are not on it.
-pub fn agent_router(app: App) -> Router {
-    agent_api()
-        .into_router()
-        .fallback(not_found)
-        .layer(DefaultBodyLimit::max(BODY_LIMIT))
-        .layer(middleware::from_fn_with_state(app.clone(), refuse_writes))
         .layer(middleware::from_fn_with_state(app.clone(), guard))
         .with_state(app)
 }

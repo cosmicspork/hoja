@@ -2,12 +2,11 @@ name: release
 
 # Each push to main runs release-please, which opens or updates a release PR
 # from the conventional-commit history. Merging that PR tags vX.Y.Z and creates
-# the GitHub release; the jobs below then build the Tracon plugin archive for
-# each target the plugin contract names and attach them, with checksums.txt, to
-# that release. Each archive holds tracon-plugin.toml, bin/hoja, ui/ (the
-# built page, which the node serves itself) and bin/typst, an official Typst
-# release with its LICENSE and NOTICE beside it as bin/typst-LICENSE and
-# bin/typst-NOTICE, so a node needs no Typst of its own to build PDFs.
+# the GitHub release; the jobs below then build an archive for each target and
+# attach them, with checksums.txt, to that release. Each archive holds bin/hoja
+# (with the page embedded) and bin/typst, an official Typst release with its
+# LICENSE and NOTICE beside it as bin/typst-LICENSE and bin/typst-NOTICE, so
+# building PDFs needs no Typst of your own.
 on:
   push:
     branches: [main]
@@ -114,18 +113,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.release-please.outputs.tag }}
-      - name: Check the tag, Cargo.toml and tracon-plugin.toml agree
+      - name: Check the tag and Cargo.toml agree
         shell: bash
         run: |
           crate=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
-          plugin=$(sed -n 's/^version = "\(.*\)"$/\1/p' tracon-plugin.toml | head -1)
-          if [ "$TAG" != "v$crate" ] || [ "$plugin" != "$crate" ]; then
-            echo "tag $TAG, Cargo.toml $crate and tracon-plugin.toml $plugin disagree" >&2
+          if [ "$TAG" != "v$crate" ]; then
+            echo "tag $TAG and Cargo.toml $crate disagree" >&2
             exit 1
           fi
           echo "VERSION=$crate" >> "$GITHUB_ENV"
-      # The binary embeds spa/dist for standalone use, and the archive ships
-      # the same build as ui/, so the page is built first.
+      # The binary embeds spa/dist, so the page is built first.
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       - run: bun install --frozen-lockfile --cwd spa
       - run: bun run --cwd spa build
@@ -163,9 +160,7 @@ jobs:
           cp "$TYPST_DIR/typst" stage/bin/typst
           cp "$TYPST_DIR/LICENSE" stage/bin/typst-LICENSE
           cp "$TYPST_DIR/NOTICE" stage/bin/typst-NOTICE
-          cp tracon-plugin.toml stage/
-          cp -R spa/dist stage/ui
-          tar -czf "dist/hoja-$VERSION-$TARGET.tar.gz" -C stage tracon-plugin.toml bin ui
+          tar -czf "dist/hoja-$VERSION-$TARGET.tar.gz" -C stage bin
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: hoja-${{ matrix.target }}

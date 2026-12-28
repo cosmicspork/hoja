@@ -1,14 +1,13 @@
 <script lang="ts">
   import { Banner, Empty } from '@tracon/ui/svelte';
   import { ICON } from '@tracon/ui/icons';
-  import { tick, type Snippet } from 'svelte';
+  import { tick } from 'svelte';
   import FieldInput from './FieldInput.svelte';
   import Revisions from './Revisions.svelte';
   import { api, message, type HojaRecord, type Revision, type TypeConfig } from './lib/api';
   import { age, authorText, filterRecords, focusInvalid, formOf, formValues, fromForm, isEmpty, missingRequired, href, lastReviewed, patch, recordLabel, titleOf, valueDiff, when } from './lib/views';
 
-  let { typeName, kind, config, selectedId, onchange, nav }: {
-    nav?: Snippet;
+  let { typeName, kind, config, selectedId, onchange }: {
     typeName: string;
     kind: string;
     config: TypeConfig;
@@ -138,7 +137,6 @@
     <button class="btn p" onclick={startNew}>New {titleOf(kind, kindConfig).toLowerCase()}</button>
   </div>
 </header>
-{@render nav?.()}
 
 {#if error}<Banner tone="crit" role="alert">{error}</Banner>{/if}
 

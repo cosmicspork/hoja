@@ -64,8 +64,8 @@ pub struct Revision {
     pub change: String,
     pub snapshot: Value,
     pub created_at: String,
-    /// The Tracon node the agent's call was made on and when, for a write
-    /// another node sent to this one; `null` for a call made here.
+    /// The Tracon node the agent's call was made on and when, on history
+    /// from when hoja ran as a plugin; `null` otherwise.
     pub via: Option<Via>,
 }
 
@@ -125,8 +125,8 @@ pub struct Approval {
     pub result: Option<Value>,
     pub created_at: String,
     pub decided_at: Option<String>,
-    /// The Tracon node the agent's call was made on and when, for a card
-    /// another node's call opened here; `null` for a call made here.
+    /// The Tracon node the agent's call was made on and when, on a card
+    /// from when hoja ran as a plugin; `null` otherwise.
     pub via: Option<Via>,
     /// The target changed underneath this card since the agent read it.
     pub stale: bool,

@@ -63,11 +63,9 @@ export interface AppState {
   templates: TemplateStatus[];
   templates_error: string | null;
   pending_approvals: number;
-  /** A read copy of data another Tracon node owns: every write is refused. */
-  read_only?: boolean;
 }
 
-/** Where an agent's call came from when another Tracon node sent it here. */
+/** Where an agent's call came from, on history from when hoja ran as a Tracon plugin. */
 export interface Via { node: string; called_at: string }
 
 export type Author = 'person' | 'agent' | 'agent_accepted';
@@ -135,8 +133,8 @@ export interface DocumentView {
   revisions: Revision[];
   provenance: Provenance;
 }
-/** A PDF's pages as PNG images (base64), sharpest at `ppi` that fits what a
- *  Tracon relay sends; pages past the budget are left out of `pages`. */
+/** A PDF's pages as PNG images (base64), at the sharpest `ppi` that fits the
+ *  server's budget; pages past it are left out of `pages`. */
 export interface PreviewPages { ppi: number; page_count: number; pages: string[] }
 export type Action = 'record.create' | 'record.update' | 'document.create' | 'document.update' | 'document.select';
 export interface Approval {
@@ -174,14 +172,9 @@ async function send(path: string, init: RequestInit = {}): Promise<Response> {
     let code = 'internal_error';
     let message = `Request failed (${response.status})`;
     try {
-      const body = await response.json() as { error?: string | { message?: string }; message?: string };
-      if (typeof body.error === 'string') {
-        code = body.error;
-        message = body.message ?? message;
-      } else if (body.error?.message) {
-        // Tracon's own answer, such as a relayed file too large to send.
-        message = body.error.message;
-      }
+      const body = await response.json() as { error?: string; message?: string };
+      code = body.error ?? code;
+      message = body.message ?? message;
     } catch { /* retain safe status text */ }
     throw new ApiError(code, message, response.status);
   }

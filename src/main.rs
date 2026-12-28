@@ -11,7 +11,7 @@ use hoja::{
     client::{self, ApiError, Client},
     config::Workspace,
     http::{self, App},
-    render::Typst,
+    render::{self, Typst},
     store::Store,
 };
 use serde_json::{Value, json};
@@ -38,43 +38,22 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Serve the web UI and API for one workspace (the person's side).
-    ///
-    /// With --socket, serve as a Tracon plugin instead: the node starts it,
-    /// serves the page itself, and configures it through <data>/plugin.toml.
     Serve {
         /// Directory holding hoja.toml, types/, templates/ and the database.
-        #[arg(long, env = "HOJA_WORKSPACE", required_unless_present = "socket")]
-        workspace: Option<PathBuf>,
+        #[arg(long, env = "HOJA_WORKSPACE")]
+        workspace: PathBuf,
         #[arg(long, default_value_t = 4520)]
         port: u16,
         /// The Typst compiler [default: the typst next to hoja, else typst on
         /// PATH].
         #[arg(long, env = "HOJA_TYPST")]
         typst: Option<PathBuf>,
-        /// Tracon plugin mode: the Unix socket the node names.
-        #[arg(long, requires = "data", conflicts_with_all = ["workspace", "port", "typst"])]
-        socket: Option<PathBuf>,
-        /// Tracon plugin mode: this instance's data directory.
-        #[arg(long, requires = "socket")]
-        data: Option<PathBuf>,
-        /// Tracon plugin mode: the node's socket for calls back to it, where
-        /// cards are raised in Tracon's queue. The node passes it when the
-        /// manifest names `node_methods`.
-        #[arg(long, requires = "socket")]
-        node_socket: Option<PathBuf>,
-        /// Tracon plugin mode: --data is a read copy of data another node
-        /// owns. Reads and the page work; every write is refused, and
-        /// nothing is written to the directory.
-        #[arg(long, requires = "socket")]
-        read_only: bool,
     },
-    /// Copy this instance's data for a Tracon node to send to the channel's
-    /// other nodes: a consistent copy of the database and the workspace's
-    /// files, written into --out, then `{"schema": N}` on the last line.
+    /// Copy a workspace, as a backup or to move it: a consistent copy of the
+    /// database, safe while `serve` runs, and the workspace's files.
     Export {
-        /// The plugin's data directory; its plugin.toml may name the workspace.
-        #[arg(long)]
-        data: PathBuf,
+        #[arg(long, env = "HOJA_WORKSPACE", alias = "data")]
+        workspace: PathBuf,
         /// An empty directory to write the copy into.
         #[arg(long)]
         out: PathBuf,
@@ -401,40 +380,24 @@ async fn main() -> ExitCode {
     let cli = Cli::parse();
     let result = match cli.command {
         Command::Serve {
-            socket: Some(socket),
-            data: Some(data),
-            node_socket,
-            read_only,
-            ..
-        } => {
-            let mode = if read_only {
-                hoja::plugin::Mode::ReadOnly
-            } else {
-                hoja::plugin::Mode::Owner
-            };
-            hoja::plugin::serve(&socket, &data, node_socket.as_deref(), mode).await
-        }
-        Command::Export { data, out } => hoja::export::export(&data, &out).map(|exported| {
-            eprintln!(
-                "hoja: exported {} bytes of data at schema {}",
-                exported.bytes, exported.schema
-            );
-            println!("{}", json!({"schema": exported.schema}));
-        }),
-        Command::Serve {
             workspace,
             port,
             typst,
-            ..
-        } => match workspace {
-            Some(workspace) => {
-                let typst = typst
-                    .or_else(hoja::plugin::bundled_typst)
-                    .unwrap_or_else(|| "typst".into());
-                serve(workspace, port, typst).await
-            }
-            None => Err(anyhow::anyhow!("hoja serve needs --workspace")),
-        },
+        } => {
+            let typst = typst
+                .or_else(render::bundled_typst)
+                .unwrap_or_else(|| "typst".into());
+            serve(workspace, port, typst).await
+        }
+        Command::Export { workspace, out } => {
+            hoja::export::export(&workspace, &out).map(|exported| {
+                eprintln!(
+                    "hoja: exported {} bytes of data at schema {}",
+                    exported.bytes, exported.schema
+                );
+                println!("{}", json!({"schema": exported.schema}));
+            })
+        }
         _ => agent_command(cli).await,
     };
     match result {

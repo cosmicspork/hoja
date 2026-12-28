@@ -9,11 +9,6 @@
       "bump-minor-pre-major": true,
       "extra-files": [
         {
-          "type": "toml",
-          "path": "tracon-plugin.toml",
-          "jsonpath": "$.version"
-        },
-        {
           "type": "json",
           "path": "spa/package.json",
           "jsonpath": "$.version"

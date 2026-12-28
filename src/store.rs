@@ -27,8 +27,6 @@ pub struct Store {
     types: RwLock<HashMap<String, Arc<TypeConfig>>>,
     /// Accepted template files. Only `accept_template` changes this.
     templates: RwLock<TemplateSet>,
-    /// A read copy: see [`Store::open_read_only`].
-    read_only: bool,
 }
 
 #[derive(Debug)]
@@ -89,8 +87,10 @@ ALTER TABLE approvals ADD COLUMN called_at TEXT;
 "];
 
 /// The schema version this build writes and reads: the database's
-/// `user_version` once every migration has run. `hoja export` prints it as
-/// the data schema, and `tracon-plugin.toml` declares it as `data_schema`.
+/// `user_version` once every migration has run. `hoja export` prints it.
+/// (`node_cards`, and the `via_node` and `called_at` columns, are from when
+/// hoja ran as a Tracon plugin; the columns still say where old calls came
+/// from.)
 pub const SCHEMA: i64 = MIGRATIONS.len() as i64;
 
 /// How a write is attributed in its revision.
@@ -215,44 +215,13 @@ impl Store {
                 set_mode(&sidecar, 0o600)?;
             }
         }
-        Self::load(connection, false)
-    }
-
-    /// Open a read copy of hoja's data (`serve --read-only`) without writing
-    /// to it or beside it. The file is copied into memory and closed, then
-    /// brought up to this build's schema there, so a copy an older build
-    /// exported still reads. The connection is `query_only`: a write that
-    /// got past the read-only checks above the store still fails here.
-    pub fn open_read_only(path: &Path) -> anyhow::Result<Self> {
-        let source = open_untouched(path)?;
-        let version: i64 = source.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if version > SCHEMA {
-            return Err(anyhow!(
-                "the read copy's schema version {version} is newer than this build reads ({SCHEMA}); update hoja"
-            ));
-        }
-        let mut connection = Connection::open_in_memory()?;
-        rusqlite::backup::Backup::new(&source, &mut connection)
-            .and_then(|b| b.run_to_completion(1024, std::time::Duration::from_millis(10), None))
-            .context("reading the read copy into memory")?;
-        drop(source);
-        connection.pragma_update(None, "foreign_keys", "ON")?;
-        migrate(&mut connection)?;
-        connection.pragma_update(None, "query_only", "ON")?;
-        Self::load(connection, true)
-    }
-
-    /// Whether this store is a read copy (`open_read_only`), where every
-    /// write is refused.
-    pub fn read_only(&self) -> bool {
-        self.read_only
+        Self::load(connection)
     }
 
     /// Write a consistent copy of the database at `source` to `out` for
     /// `hoja export`, safe while `serve` has it open, and return its schema
     /// version. The copy is migrated to this build's schema and left in
-    /// rollback-journal mode with no sidecars, so it opens read-only as one
-    /// file. A workspace that has never been served gets an empty database.
+    /// rollback-journal mode with no sidecars, as one file. A workspace that has never been served gets an empty database.
     pub fn export(source: &Path, out: &Path) -> anyhow::Result<i64> {
         if source.exists() {
             // Opened for writing, as `serve` opens it, though VACUUM INTO
@@ -295,7 +264,7 @@ impl Store {
     }
 
     /// The accepted types and template files, read once at open.
-    fn load(connection: Connection, read_only: bool) -> anyhow::Result<Self> {
+    fn load(connection: Connection) -> anyhow::Result<Self> {
         let mut types = HashMap::new();
         {
             let mut statement =
@@ -325,7 +294,6 @@ impl Store {
             connection: Mutex::new(connection),
             types: RwLock::new(types),
             templates: RwLock::new(TemplateSet::new(accepted_templates)),
-            read_only,
         })
     }
 
@@ -1257,92 +1225,6 @@ impl Store {
             hydrate_approval(&connection, approval)?;
         }
         Ok(approvals)
-    }
-
-    /// Record that card `card_id` was raised in Tracon as `approval_id`
-    /// (`crate::node_cards`). A card is raised once.
-    pub fn link_node_card(&self, card_id: &str, approval_id: &str) -> Result<(), StoreError> {
-        let connection = self.lock()?;
-        connection
-            .execute(
-                "INSERT INTO node_cards(card_id, approval_id, raised_at) VALUES (?1, ?2, ?3) \
-                 ON CONFLICT(card_id) DO NOTHING",
-                params![card_id, approval_id, now_utc()],
-            )
-            .map_err(internal)?;
-        Ok(())
-    }
-
-    /// Forget that card `card_id` was raised in Tracon: it waits in hoja's
-    /// own queue only.
-    pub fn unlink_node_card(&self, card_id: &str) -> Result<(), StoreError> {
-        let connection = self.lock()?;
-        connection
-            .execute("DELETE FROM node_cards WHERE card_id=?1", params![card_id])
-            .map_err(internal)?;
-        Ok(())
-    }
-
-    /// The Tracon approval card `card_id` was raised as, if it was.
-    pub fn node_card(&self, card_id: &str) -> Result<Option<String>, StoreError> {
-        let connection = self.lock()?;
-        connection
-            .query_row(
-                "SELECT approval_id FROM node_cards WHERE card_id=?1",
-                params![card_id],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(internal)
-    }
-
-    /// Mark card `card_id`'s Tracon approval as done with: settled from
-    /// Tracon, or withdrawn there after the card was decided here.
-    pub fn close_node_card(&self, card_id: &str) -> Result<(), StoreError> {
-        let connection = self.lock()?;
-        connection
-            .execute(
-                "UPDATE node_cards SET closed_at=?2 WHERE card_id=?1 AND closed_at IS NULL",
-                params![card_id, now_utc()],
-            )
-            .map_err(internal)?;
-        Ok(())
-    }
-
-    /// `(card, Tracon approval, state here)` for each card raised in Tracon
-    /// and decided here whose Tracon approval is still open, oldest first.
-    /// Links made before `closed_at` existed start open, so a card decided
-    /// in hoja's page back then is among them.
-    pub fn node_cards_to_withdraw(&self) -> Result<Vec<(String, String, String)>, StoreError> {
-        let connection = self.lock()?;
-        let mut statement = connection
-            .prepare(
-                "SELECT n.card_id, n.approval_id, a.state FROM node_cards n JOIN approvals a ON a.id=n.card_id \
-                 WHERE a.state<>'pending' AND n.closed_at IS NULL ORDER BY n.raised_at, n.card_id",
-            )
-            .map_err(internal)?;
-        statement
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
-            .map_err(internal)?
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(internal)
-    }
-
-    /// `(card, Tracon approval)` for each card raised in Tracon that is
-    /// still pending here, oldest first.
-    pub fn node_cards_waiting(&self) -> Result<Vec<(String, String)>, StoreError> {
-        let connection = self.lock()?;
-        let mut statement = connection
-            .prepare(
-                "SELECT n.card_id, n.approval_id FROM node_cards n JOIN approvals a ON a.id=n.card_id \
-                 WHERE a.state='pending' ORDER BY n.raised_at, n.card_id",
-            )
-            .map_err(internal)?;
-        statement
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
-            .map_err(internal)?
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(internal)
     }
 
     pub fn approval(&self, id: &str) -> Result<Approval, StoreError> {
@@ -2311,52 +2193,6 @@ fn set_mode(path: &Path, mode: u32) -> anyhow::Result<()> {
 
 fn sidecar(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(format!("{}{}", path.display(), suffix))
-}
-
-/// Open `path` read-only in a way that creates nothing beside it. A database
-/// in WAL mode would otherwise need its `-shm` file, and SQLite creates one
-/// when it is missing; with none there, the file is opened as immutable.
-fn open_untouched(path: &Path) -> anyhow::Result<Connection> {
-    if !path.is_file() {
-        return Err(anyhow!("{} is not a hoja database", path.display()));
-    }
-    let mut header = [0u8; 20];
-    let wal = std::fs::File::open(path)
-        .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut header))
-        .is_ok()
-        && header[18] == 2;
-    let immutable = wal && !sidecar(path, "-shm").exists();
-    let mut uri = url_path(path)?;
-    uri.push_str(if immutable {
-        "?mode=ro&immutable=1"
-    } else {
-        "?mode=ro"
-    });
-    let connection = Connection::open_with_flags(
-        &uri,
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
-            | rusqlite::OpenFlags::SQLITE_OPEN_URI
-            | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .with_context(|| format!("opening {} read-only", path.display()))?;
-    Ok(connection)
-}
-
-/// `path` as an SQLite `file:` URI, percent-encoding what a URI reserves.
-fn url_path(path: &Path) -> anyhow::Result<String> {
-    let text = path
-        .to_str()
-        .ok_or_else(|| anyhow!("{} is not UTF-8", path.display()))?;
-    let mut uri = String::from("file:");
-    for byte in text.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'/' | b'-' | b'_' | b'.' | b'~' => {
-                uri.push(byte as char)
-            }
-            other => uri.push_str(&format!("%{other:02X}")),
-        }
-    }
-    Ok(uri)
 }
 
 fn migrate(connection: &mut Connection) -> anyhow::Result<()> {

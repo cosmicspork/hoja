@@ -33,8 +33,7 @@ use Person::{Excluded, Tool};
 /// Every route of the person's API. Operator-only actions are excluded rather
 /// than offered as consequential tools: what makes them the person's is that
 /// the person does them in hoja's page, where the content hash, the word diff
-/// and the provenance view they decide on are shown. A Tracon card allowing an
-/// agent's call would make the agent their author.
+/// and the provenance view they decide on are shown.
 const PERSON_ROUTES: &[(&str, &str, Person)] = &[
     (
         "GET",
@@ -192,9 +191,9 @@ fn every_agent_route_is_a_tool_and_every_tool_a_route() {
             "{}",
             op.name
         );
-        // A float has no canonical form in the plugin contract.
+        // Every number is a whole one: a version, or a number of seconds.
         assert!(!schema.to_string().contains("\"number\""), "{}", op.name);
-        // Free text is marked so a Tracon card renders it as prose.
+        // Free text is marked so a client can render it as prose.
         if let Some(note) = schema["properties"].get("note") {
             assert_eq!(note["x-tracon-format"], "markdown", "{}", op.name);
         }

@@ -1,12 +1,12 @@
 <script lang="ts">
   import { Banner, Empty, LoadGate, SectionHeader } from '@tracon/ui/svelte';
   import { ICON } from '@tracon/ui/icons';
-  import { tick, type Snippet } from 'svelte';
+  import { tick } from 'svelte';
   import FieldInput from './FieldInput.svelte';
   import { api, message, type Approval, type HojaDocument, type TypeStatus } from './lib/api';
   import { age, authorText, focusInvalid, formOf, formValues, fromForm, href, isEmpty, missingRequired, patch, titleOf, when } from './lib/views';
 
-  let { types, onchange, workspace = '', nav }: { types: TypeStatus[]; onchange: () => void; workspace?: string; nav?: Snippet } = $props();
+  let { types, onchange, workspace = '' }: { types: TypeStatus[]; onchange: () => void; workspace?: string } = $props();
 
   const usable = $derived(types.filter(t => t.config));
   let documents = $state<HojaDocument[]>([]);
@@ -87,7 +87,6 @@
   <span class="grow"></span>
   <button class="btn p" onclick={startNew} disabled={!usable.length}>New document</button>
 </header>
-{@render nav?.()}
 
 {#if error}<Banner tone="crit" role="alert">{error}</Banner>{/if}
 {#if !usable.length}
