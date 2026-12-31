@@ -39,9 +39,10 @@ struct Cli {
 enum Command {
     /// Serve the web UI and API for one workspace (the person's side).
     Serve {
-        /// Directory holding hoja.toml, types/, templates/ and the database.
+        /// Directory holding hoja.toml, types/, templates/ and the database
+        /// [default: hoja in the user's data directory, made if missing].
         #[arg(long, env = "HOJA_WORKSPACE")]
-        workspace: PathBuf,
+        workspace: Option<PathBuf>,
         #[arg(long, default_value_t = 4520)]
         port: u16,
         /// The Typst compiler [default: the typst next to hoja, else typst on
@@ -52,8 +53,9 @@ enum Command {
     /// Copy a workspace, as a backup or to move it: a consistent copy of the
     /// database, safe while `serve` runs, and the workspace's files.
     Export {
+        /// The workspace to copy [default: hoja in the user's data directory].
         #[arg(long, env = "HOJA_WORKSPACE", alias = "data")]
-        workspace: PathBuf,
+        workspace: Option<PathBuf>,
         /// An empty directory to write the copy into.
         #[arg(long)]
         out: PathBuf,
@@ -177,6 +179,17 @@ impl FieldArgs {
             &self.sets,
         )?))
     }
+}
+
+/// The workspace `serve` opens. Only the default one is made when missing: a
+/// directory the person named that isn't there is a mistake to report.
+fn serve_root(workspace: Option<PathBuf>) -> Result<PathBuf> {
+    if let Some(workspace) = workspace {
+        return Ok(workspace);
+    }
+    let root = Workspace::default_root()?;
+    std::fs::create_dir_all(&root).with_context(|| format!("creating {}", root.display()))?;
+    Ok(root)
 }
 
 async fn serve(workspace: PathBuf, port: u16, typst: PathBuf) -> Result<()> {
@@ -387,16 +400,22 @@ async fn main() -> ExitCode {
             let typst = typst
                 .or_else(render::bundled_typst)
                 .unwrap_or_else(|| "typst".into());
-            serve(workspace, port, typst).await
+            match serve_root(workspace) {
+                Ok(workspace) => serve(workspace, port, typst).await,
+                Err(error) => Err(error),
+            }
         }
         Command::Export { workspace, out } => {
-            hoja::export::export(&workspace, &out).map(|exported| {
-                eprintln!(
-                    "hoja: exported {} bytes of data at schema {}",
-                    exported.bytes, exported.schema
-                );
-                println!("{}", json!({"schema": exported.schema}));
-            })
+            let workspace = workspace.map_or_else(Workspace::default_root, Ok);
+            workspace
+                .and_then(|workspace| hoja::export::export(&workspace, &out))
+                .map(|exported| {
+                    eprintln!(
+                        "hoja: exported {} bytes of data at schema {}",
+                        exported.bytes, exported.schema
+                    );
+                    println!("{}", json!({"schema": exported.schema}));
+                })
         }
         _ => agent_command(cli).await,
     };

@@ -175,3 +175,58 @@ async fn an_exported_workspace_serves_writable_with_its_history_types_and_cards(
     let edited = to.agent("POST", &format!("/records/{id}"), edit).await;
     assert_eq!(edited["state"], "applied", "{edited}");
 }
+
+/// With no workspace named, `export` copies the one in the user's data
+/// directory.
+#[test]
+fn export_defaults_to_the_data_directory() {
+    let home = tempfile::tempdir().unwrap();
+    let data = if cfg!(target_os = "macos") {
+        home.path().join("Library/Application Support")
+    } else {
+        home.path().join("data")
+    };
+    let workspace = data.join("hoja");
+    copy_tree(Path::new("examples/project"), &workspace);
+    hoja::store::Store::init(&workspace.join("hoja.sqlite3")).unwrap();
+    let out = home.path().join("copy");
+
+    let status = std::process::Command::new(BIN)
+        .args(["export", "--out"])
+        .arg(&out)
+        .env_remove("HOJA_WORKSPACE")
+        .env("HOME", home.path())
+        .env("XDG_DATA_HOME", &data)
+        .status()
+        .unwrap();
+
+    assert!(status.success());
+    assert!(out.join("hoja.sqlite3").exists());
+    assert!(out.join("types").is_dir());
+}
+
+/// With no workspace named, `serve` makes and opens the one in the user's
+/// data directory.
+#[tokio::test]
+async fn serve_makes_the_default_workspace() {
+    let home = tempfile::tempdir().unwrap();
+    let data = if cfg!(target_os = "macos") {
+        home.path().join("Library/Application Support")
+    } else {
+        home.path().join("data")
+    };
+    let mut child = Command::new(BIN)
+        .args(["serve", "--port", "0"])
+        .env_remove("HOJA_WORKSPACE")
+        .env("HOME", home.path())
+        .env("XDG_DATA_HOME", &data)
+        .stdout(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let said = lines.next_line().await.unwrap().unwrap();
+
+    assert!(said.contains("localhost:"), "{said}");
+    assert!(data.join("hoja/hoja.sqlite3").exists());
+}

@@ -5,8 +5,9 @@ After=hoja.socket
 
 [Service]
 # hoja takes the listening socket from systemd (LISTEN_FDS) and binds
-# --port itself only when started by hand. Point HOJA_WORKSPACE at yours.
-Environment=HOJA_WORKSPACE=%h/hoja
+# --port itself only when started by hand. The workspace is hoja in your
+# data directory ($XDG_DATA_HOME, or ~/.local/share); to serve another, add
+# Environment=HOJA_WORKSPACE=<directory>.
 Environment=PATH=%h/.cargo/bin:/home/linuxbrew/.linuxbrew/bin:/usr/local/bin:/usr/bin
 ExecStart=%h/.cargo/bin/hoja serve
 Restart=on-failure

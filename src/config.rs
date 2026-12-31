@@ -743,6 +743,15 @@ pub struct Workspace {
 }
 
 impl Workspace {
+    /// Where the workspace is when none is named: `hoja` in the user's data
+    /// directory (`$XDG_DATA_HOME` or `~/.local/share` on Linux,
+    /// `~/Library/Application Support` on macOS).
+    pub fn default_root() -> anyhow::Result<PathBuf> {
+        dirs::data_dir()
+            .map(|data| data.join("hoja"))
+            .context("this user has no data directory; pass --workspace")
+    }
+
     pub fn open(root: &Path) -> anyhow::Result<Self> {
         let root = root
             .canonicalize()

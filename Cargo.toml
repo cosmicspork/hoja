@@ -10,6 +10,7 @@ axum = "0.8"
 base64 = "0.23"
 chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4", features = ["derive", "env"] }
+dirs = "7.0.0"
 indexmap = { version = "2", features = ["serde"] }
 listenfd = "1"
 mime_guess = "2"

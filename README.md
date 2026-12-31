@@ -67,7 +67,7 @@ The example has three types that work together:
 
 `HOJA_AGENT=claude hoja import examples/project/sample.jsonl` loads status items and RAID entries the way an agent would: the risk comes to you as a card. `samples/*.json` hold invented content for template previews.
 
-`--port` changes the port (default 4520), `--typst` (or `HOJA_TYPST`) picks the Typst binary (default: a `typst` in the same directory as the `hoja` binary, else `typst` on `PATH`), and `HOJA_WORKSPACE` can stand in for `--workspace`. Under systemd, `contrib/systemd/` has a socket-activated user service: hoja starts the first time its port is opened.
+`--port` changes the port (default 4520), `--typst` (or `HOJA_TYPST`) picks the Typst binary (default: a `typst` in the same directory as the `hoja` binary, else `typst` on `PATH`), and `HOJA_WORKSPACE` can stand in for `--workspace`. With neither, hoja serves the workspace in your data directory, making it if it isn't there: `$XDG_DATA_HOME/hoja` (or `~/.local/share/hoja`) on Linux, `~/Library/Application Support/hoja` on macOS. Under systemd, `contrib/systemd/` has a socket-activated user service: hoja starts the first time its port is opened.
 
 ### Moving from the Tracon plugin
 
@@ -78,7 +78,7 @@ Do this on the node that owns the data (Tracon's Settings › Channels › Plugi
 1. Find the data. It is the plugin's data directory, `plugins/data/hoja/<channel>` under Tracon's state directory, unless the `plugin.toml` there sets `workspace`; then it is that directory.
 2. In the data directory case, copy it out: `hoja export --workspace <data directory> --out <new directory>`. A `workspace` directory can stay where it is.
 3. Remove the plugin: `tracon plugin rm hoja`.
-4. Serve the new directory, or the one `workspace` named: `hoja serve --workspace <directory>`.
+4. Serve the new directory, or the one `workspace` named: `hoja serve --workspace <directory>`. If the new directory is `hoja` in your data directory (see above), `hoja serve` alone opens it.
 
 Keep the plugin's data directory until you have checked the result.
 
@@ -98,7 +98,7 @@ out/               exports agents build (document_build, hoja build)
 
 The page's **Export** buttons download the file to your browser and write nothing into the workspace, so they work wherever the page is open. Agents build into `out/` on the machine hoja runs on. Both name a draft's file with `-DRAFT`.
 
-Keep separate workspaces for separate contexts, such as career records and work reports, so they never share a database. Back up `hoja.sqlite3` with its `-wal` and `-shm` files while the server is stopped, or take a consistent copy while it runs with `hoja export --workspace <workspace> --out <empty dir>`. The copy is a workspace you can serve: the database and the files above, without `out/`, dot files, links or anything else in the directory.
+`hoja serve` and `hoja export` use the workspace in your data directory when `--workspace` and `HOJA_WORKSPACE` name none. Keep separate workspaces for separate contexts, such as career records and work reports, so they never share a database. Back up `hoja.sqlite3` with its `-wal` and `-shm` files while the server is stopped, or take a consistent copy while it runs with `hoja export --workspace <workspace> --out <empty dir>`. The copy is a workspace you can serve: the database and the files above, without `out/`, dot files, links or anything else in the directory.
 
 ### Type files
 
