@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.12.0](https://github.com/cosmicspork/hoja/compare/v0.11.2...v0.12.0) (2026-12-31)
+
+
+### ⚠ BREAKING CHANGES
+
+* drop the Tracon plugin ([#64](https://github.com/cosmicspork/hoja/issues/64))
+
+### Features
+
+* default the workspace to the user's data directory ([c6f3828](https://github.com/cosmicspork/hoja/commit/c6f38281fbb0d458c99f5eb56aa8cf9c2c8836a0))
+* drop the Tracon plugin ([#64](https://github.com/cosmicspork/hoja/issues/64)) ([e327a68](https://github.com/cosmicspork/hoja/commit/e327a68f41658791cb5611e37ede9d432ca2f230))
+
 ## [0.11.2](https://github.com/cosmicspork/hoja/compare/v0.11.1...v0.11.2) (2026-12-17)
 
 
